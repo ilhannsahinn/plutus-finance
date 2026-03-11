@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+*.exe
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv*/
+venv*/
+ENV/
+
+# Databases
+*.sqlite3
+*.db
+portfolio_history.db
+
+# Output & Cache Files
+*.log
+finance_errors.log
+temp_*.html
+temp_chart.html
+temp_history_chart.html
+
+# Local Personal Data
+*_data.json
+data.json
+ilhan_data.json
+news_cache.json
+bist100_temettu.json
+portfolio_history.json
+*key*
+user_data/
+app_data/
+old_data/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
