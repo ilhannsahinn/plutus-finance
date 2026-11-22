@@ -134,3 +134,4 @@ Aşağıdaki projeler ve bunlara ait geçmiş sohbetler, kullanıcının talebi 
 4. **Arbitraj Sistemi (`yenifintech`):** BtcTurk/Binance kripto arbitraj botu.
 5. **Plutus Web Dashboard (`plutus-web`):** Web/PWA tabanlı dashboard (kullanıcı isteğiyle hariç tutuldu).
 6. **Diğer:** FIFA gamepad ayarları (x360ce), okul ödevleri ve CV düzenlemeleri.
+

@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+"""
+Layer 0 UI Configuration, Session State, PyInstaller-safe asset paths, and atomic user JSON storage.
+Zero PyQt5 / yfinance / sqlite3 dependencies.
+"""
+import json
+import os
+import shutil
+
+from core.paths import (
+    atomic_write_json,
+    get_app_data_dir,
+    get_app_dir,
+    get_logger,
+    get_resource_dir,
+    get_resource_path,
+    get_user_data_dir,
+)
+
+APP_DIR = get_app_dir()
+BUNDLE_DIR = get_resource_dir()
+USER_DATA_DIR = get_user_data_dir()
+APP_DATA_DIR = get_app_data_dir()
+_LOGGER = get_logger("plutus.ui.config")
+
+
+class SessionState:
+    """Process-local authenticated session holder."""
+    username: str = ""
+    user_id: int = 0
+
+
+def set_current_session(username: str, user_id: int):
+    SessionState.username = (username or "").strip()
+    SessionState.user_id = int(user_id or 0)
+
+
+def get_current_user() -> str:
+    return SessionState.username
+
+
+def get_current_user_id() -> int:
+    return SessionState.user_id
+
+
+def resource_path(*parts: str) -> str:
+    """Resolves read-only bundled assets via sys._MEIPASS with APP_DIR fallback (Rule 10)."""
+    return get_resource_path(*parts)
+
+
+def ensure_app_dirs():
+    """Ensures mutable directories and copies bundled seed dividend JSON on first run if absent."""
+    os.makedirs(USER_DATA_DIR, exist_ok=True)
+    os.makedirs(APP_DATA_DIR, exist_ok=True)
+    os.makedirs(os.path.join(APP_DATA_DIR, "temp"), exist_ok=True)
+    seed_div = resource_path("app_data", "bist100_temettu.json")
+    target_div = os.path.join(APP_DATA_DIR, "bist100_temettu.json")
+    if os.path.exists(seed_div) and not os.path.exists(target_div) and os.path.abspath(seed_div) != os.path.abspath(target_div):
+        try:
+            shutil.copy2(seed_div, target_div)
+        except OSError as e:
+            _LOGGER.error(f"Seed dividend copy error: {e}")
+
+
+def get_data_path(username: str = "") -> str:
+    name = (username or SessionState.username or "default").strip()
+    return os.path.join(USER_DATA_DIR, f"{name}_data.json")
+
+
+def load_app_data(username: str = "") -> dict:
+    """Loads per-user portfolio/assets/favorites/settings JSON safely with UTF-8 encoding."""
+    path = get_data_path(username)
+    default_doc = {"portfolio": {}, "assets": {}, "favorites": [], "alerts": [], "settings": {"telegram_token": ""}}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                data.setdefault("assets", {})
+                data.setdefault("portfolio", {})
+                data.setdefault("favorites", [])
+                data.setdefault("alerts", [])
+                data.setdefault("settings", {"telegram_token": ""})
+                return data
+        except Exception as e:
+            _LOGGER.error(f"Error loading user data ({path}): {e}")
+    return default_doc
+
+
+def save_app_data(data: dict, username: str = "") -> bool:
+    """Atomically persists per-user JSON via sibling temp file + os.replace (Rule 6)."""
+    return atomic_write_json(get_data_path(username), data, indent=4)
+
+
+def get_gemini_api_key() -> str:
+    """Returns configured Gemini API key, filtering out legacy placeholder 'YOUR_TOKEN'."""
+    data = load_app_data()
+    raw = str(data.get("settings", {}).get("telegram_token", "") or "").strip()
+    return "" if (not raw or raw == "YOUR_TOKEN") else raw
+
+
+def save_gemini_api_key(key: str) -> bool:
+    data = load_app_data()
+    data.setdefault("settings", {})["telegram_token"] = (key or "").strip()
+    return save_app_data(data)
+
+
+ASSET_TYPES = [
+    "Dolar",
+    "Euro",
+    "Sterlin",
+    "İsviçre Frangı",
+    "Gram Altın",
+    "Gram Gümüş",
+    "Çeyrek Altın",
+    "Yarım Altın",
+    "Tam Altın",
+    "Ata Altın",
+    "Cumhuriyet Altını",
+]
+
+MARKET_TICKER_MAP = {
+    "Dolar": "USDTRY=X",
+    "Euro": "EURTRY=X",
+    "Sterlin": "GBPTRY=X",
+    "İsviçre Frangı": "CHFTRY=X",
+    "Gram Altın": "GC=F",
+    "Gram Gümüş": "SI=F",
+}
+
+USD_DENOMINATED_SYMBOLS = {"GC=F", "SI=F"}
+
+BIST100_TICKERS = sorted(
+    [
+        "AEFES", "AGHOL", "AKBNK", "AKSA", "AKSEN", "ALARK", "ALBRK", "ARCLK", "ASELS", "ASTOR",
+        "BERA", "BIMAS", "BRSAN", "BRYAT", "BUCIM", "CANTE", "CCOLA", "CIMSA", "CWENE",
+        "DOAS", "DOHOL", "EGEEN", "EKGYO", "ENJSA", "ENKAI", "EREGL", "EUPWR", "FROTO", "GARAN",
+        "GUBRF", "GWIND", "HEKTS", "IPEKE", "ISCTR", "ISGYO", "ISMEN", "KARDM", "KCHOL", "KONTR",
+        "KORDS", "KOZAA", "KOZAL", "KRDMD", "KSTUR", "MAVI", "MGROS", "MIATK", "NTGAZ", "NUHCM",
+        "ODAS", "OTKAR", "OYAKC", "PETKM", "PGSUS", "QUAGR", "SAHOL", "SASA", "SISE", "SMRTG",
+        "SOKM", "TARKN", "TAVHL", "TCELL", "THYAO", "TKFEN", "TOASO", "TSKB", "TTKOM", "TUPRS",
+        "TURSG", "ULKER", "VAKBN", "VESBE", "VESTL", "YEOTK", "YKBNK", "ZOREN",
+    ]
+)
+

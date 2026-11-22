@@ -1,16 +1,60 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
+datas = [
+    ('app_icon.ico', '.'),
+]
+if os.path.exists(os.path.join('app_data', 'bist100_temettu.json')):
+    datas.append((os.path.join('app_data', 'bist100_temettu.json'), 'app_data'))
+
+# Bundle TLS root certs & plotly assets for single-file frozen HTTPS & charting
+datas += collect_data_files('certifi')
+datas += collect_data_files('plotly')
+try:
+    datas += collect_data_files('curl_cffi')
+except Exception:
+    pass
+
+hiddenimports = (
+    collect_submodules('core')
+    + collect_submodules('ui')
+    + [
+        'openpyxl',
+        'openpyxl.styles',
+        'openpyxl.cell._writer',
+        'reportlab.pdfbase.ttfonts',
+        'reportlab.platypus',
+        'reportlab.graphics.barcode',
+        'yfinance',
+        'curl_cffi',
+        'curl_cffi.requests',
+        'certifi',
+        'sqlite3',
+        'xml.etree.ElementTree',
+        'PyQt5.QtWebEngineWidgets',
+        'PyQt5.QtWebEngineCore',
+        'PyQt5.QtWebChannel',
+        'PyQt5.QtNetwork',
+        'PyQt5.QtPrintSupport',
+        'PyQt5.sip',
+        'matplotlib.backends.backend_qt5agg',
+        'matplotlib.backends.backend_agg',
+        'plotly.graph_objects',
+        'plotly.subplots',
+    ]
+)
 
 a = Analysis(
     ['main_gui.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['tkinter', 'pytest', 'IPython', 'PySide6', 'PyQt6', 'google.generativeai'],
     noarchive=False,
     optimize=0,
 )
@@ -26,7 +70,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
