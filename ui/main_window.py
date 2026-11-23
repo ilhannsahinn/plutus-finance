@@ -12,10 +12,11 @@ from decimal import Decimal, ROUND_HALF_UP
 import os
 import subprocess
 import sys
+import time
 import webbrowser
 
 from PyQt5 import sip
-from PyQt5.QtCore import QPoint, Qt
+from PyQt5.QtCore import QPoint, Qt, QTimer
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -35,13 +36,19 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from core.portfolio_math import merge_portfolio_entries as _merge_entries, normalize_ticker, to_decimal
+from core.portfolio_math import (
+    apply_live_quotes_to_snapshot,
+    merge_portfolio_entries as _merge_entries,
+    normalize_ticker,
+    to_decimal,
+)
 from ui.auth_dialogs import LogoutDialog
 from ui.chart_dialog import ChartDialog
 from ui.chat_widget import AIChatWidget
 from ui.config import (
     BIST100_TICKERS,
     MARKET_TICKER_MAP,
+    get_current_user_id,
     get_gemini_api_key,
     load_app_data,
     save_app_data,
@@ -95,6 +102,8 @@ from ui.widgets import (
 from ui.workers import (
     AIAnalysisWorker,
     ExportReportWorker,
+    LivePricePollWorker,
+    LiveQuoteStreamWorker,
     UpdateWorker,
     WorkerManager,
 )
@@ -158,6 +167,21 @@ class FinanceApp(QMainWindow):
         self._news_filter: str = "ALL"
         self._news_search: str = ""
         self._news_filter_btns: dict = {}
+        self._stock_rows: dict = {}
+        self._fav_rows: dict = {}
+        self._asset_rows: dict = {}
+        self._market_tile_labels: dict = {}
+        self._previous_market_prices: dict = {}
+        self._fx_spot_cache: dict = {}
+        self._live_enabled: bool = True
+        self._live_state: str = "connecting"
+        self._live_stream_worker = None
+        self._last_ws_tick_ts: float = 0.0
+        self._last_poll_ts: float = 0.0
+        self._last_db_save_ts: float = 0.0
+        self._fallback_poll_timer = QTimer(self)
+        self._fallback_poll_timer.setInterval(25_000)
+        self._fallback_poll_timer.timeout.connect(self._on_fallback_poll_tick)
 
         self.setWindowTitle("Plutus")
         self.setGeometry(100, 72, 1380, 860)
@@ -332,30 +356,53 @@ class FinanceApp(QMainWindow):
 
         sb_lay.addStretch(1)
 
-        # Quiet Live Market Micro-Footer
+        # Quiet Live Market Micro-Footer with 1-Click Live Stream Toggle
         rates_card = QFrame()
         rates_card.setStyleSheet(
             "QFrame { background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 10px; }"
         )
         r_lay = QVBoxLayout(rates_card)
-        r_lay.setContentsMargins(12, 10, 12, 10)
-        r_lay.setSpacing(4)
+        r_lay.setContentsMargins(11, 9, 11, 9)
+        r_lay.setSpacing(5)
 
-        self.lbl_last_sync = QLabel("Senkronize ediliyor...")
-        self.lbl_last_sync.setWordWrap(True)
-        self.lbl_last_sync.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 600; font-family: {MONO_FONT}; "
+        live_top = QHBoxLayout()
+        live_top.setContentsMargins(0, 0, 0, 0)
+        live_top.setSpacing(6)
+
+        self.btn_live_toggle = QPushButton("● CANLI")
+        self.btn_live_toggle.setFixedHeight(20)
+        self.btn_live_toggle.setCursor(Qt.PointingHandCursor)
+        self.btn_live_toggle.setFocusPolicy(Qt.NoFocus)
+        self.btn_live_toggle.setToolTip("Canlı fiyat akışını duraklatmak veya devam ettirmek için tıklayın")
+        self.btn_live_toggle.clicked.connect(self._toggle_live_updates)
+
+        self.lbl_live_clock = QLabel("—")
+        self.lbl_live_clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_live_clock.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 9.5px; font-weight: 600; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
+        live_top.addWidget(self.btn_live_toggle)
+        live_top.addStretch()
+        live_top.addWidget(self.lbl_live_clock)
+
         self.lbl_live_rates = QLabel("USD: —  •  Altın: —")
         self.lbl_live_rates.setStyleSheet(
             f"color: {TEXT_SECONDARY}; font-size: 10.5px; font-weight: 700; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
-        r_lay.addWidget(self.lbl_last_sync)
+        self.lbl_last_sync = QLabel("Senkronize ediliyor...")
+        self.lbl_last_sync.setWordWrap(True)
+        self.lbl_last_sync.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 9.5px; font-weight: 600; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        r_lay.addLayout(live_top)
         r_lay.addWidget(self.lbl_live_rates)
+        r_lay.addWidget(self.lbl_last_sync)
         sb_lay.addWidget(rates_card)
         sb_lay.addSpacing(4)
+        self._apply_live_badge_style("connecting")
 
         # Bottom Refresh + Logout Row
         util_row = QHBoxLayout()
@@ -988,10 +1035,12 @@ class FinanceApp(QMainWindow):
         uname = getattr(self.engine, "username", "") if self.engine else ""
         dlg = LogoutDialog(self, username=uname)
         if dlg.exec_() == LogoutDialog.Accepted:
+            self._stop_live_stream()
             self.logged_out = True
             self.close()
 
     def closeEvent(self, event):
+        self._stop_live_stream()
         for ch in self.findChildren(ChartDialog):
             ch.close()
         self.worker_manager.shutdown_all()
@@ -1108,6 +1157,7 @@ class FinanceApp(QMainWindow):
             return
         self._pending_update = False
         self.lbl_last_sync.setText("Veriler güncelleniyor...")
+        self.lbl_last_sync.setVisible(True)
         self.btn_refresh.setEnabled(False)
         self.btn_refresh.setText("Güncelleniyor...")
         w = UpdateWorker(self.engine, self)
@@ -1119,6 +1169,7 @@ class FinanceApp(QMainWindow):
         self.btn_refresh.setEnabled(True)
         self.btn_refresh.setText("Güncelle")
         self.lbl_last_sync.setText(f"Hata: {msg[:36]}")
+        self.lbl_last_sync.setVisible(True)
         if self._pending_update:
             self._pending_update = False
             self.start_update()
@@ -1127,10 +1178,299 @@ class FinanceApp(QMainWindow):
         self.btn_refresh.setEnabled(True)
         self.btn_refresh.setText("Güncelle")
         self.last_portfolio_data = data
+        self._fx_spot_cache.clear()
+        self._last_db_save_ts = time.monotonic()
         self._render_all_views(data, is_live_refresh=True)
+        if self._live_enabled:
+            self._start_live_stream()
         if self._pending_update:
             self._pending_update = False
             self.start_update()
+
+    # ── Live Quote Stream & Zero-Flicker In-Place Updates ──
+
+    def _apply_live_badge_style(self, state: str):
+        self._live_state = state
+        if not hasattr(self, "btn_live_toggle") or sip.isdeleted(self.btn_live_toggle):
+            return
+        specs = {
+            "live": ("● CANLI", "#10B981", "rgba(16, 185, 129, 0.14)", "rgba(16, 185, 129, 0.36)"),
+            "connecting": ("● BAĞLANIYOR", "#38BDF8", "rgba(56, 189, 248, 0.14)", "rgba(56, 189, 248, 0.34)"),
+            "fallback": ("● OTO", "#FBBF24", "rgba(251, 191, 36, 0.14)", "rgba(251, 191, 36, 0.36)"),
+            "paused": ("○ DURAKLAT", "#94A3B8", "rgba(148, 163, 184, 0.10)", "rgba(148, 163, 184, 0.24)"),
+        }
+        label, fg, bg, bd = specs.get(state, specs["connecting"])
+        self.btn_live_toggle.setText(label)
+        self.btn_live_toggle.setStyleSheet(
+            f"QPushButton {{ color: {fg}; background: {bg}; border: 1px solid {bd}; border-radius: 6px; "
+            f"padding: 0 7px; font-size: 9px; font-weight: 800; letter-spacing: 0.6px; font-family: {MONO_FONT}; }} "
+            f"QPushButton:hover {{ border-color: {fg}; }}"
+        )
+
+    def _collect_live_symbols(self) -> list:
+        syms = []
+        seen = set()
+        d = self.last_portfolio_data or {}
+        for item in d.get("details") or []:
+            nt = normalize_ticker(item.get("ticker", ""))
+            if nt and nt not in seen:
+                seen.add(nt)
+                syms.append(nt)
+        for item in d.get("favorites_details") or []:
+            nt = normalize_ticker(item.get("ticker", ""))
+            if nt and nt not in seen:
+                seen.add(nt)
+                syms.append(nt)
+        for fx_sym in ("USDTRY=X", "EURTRY=X", "GBPTRY=X", "CHFTRY=X", "GC=F", "SI=F"):
+            if fx_sym not in seen:
+                seen.add(fx_sym)
+                syms.append(fx_sym)
+        return syms
+
+    def _start_live_stream(self):
+        if not self._live_enabled or not self.engine:
+            return
+        syms = self._collect_live_symbols()
+        if (
+            self._live_stream_worker is not None
+            and not sip.isdeleted(self._live_stream_worker)
+            and self._live_stream_worker.isRunning()
+        ):
+            self._live_stream_worker.update_symbols(syms)
+        else:
+            self._apply_live_badge_style("connecting")
+            w = LiveQuoteStreamWorker(self.engine, syms, self)
+            w.quotes_batch.connect(lambda q: self._on_live_quotes_received(q, from_stream=True))
+            w.connection_state.connect(self._on_live_state_changed)
+            self._live_stream_worker = w
+            self.worker_manager.start(w)
+        if not self._fallback_poll_timer.isActive():
+            self._fallback_poll_timer.start()
+
+    def _stop_live_stream(self):
+        if hasattr(self, "_fallback_poll_timer"):
+            self._fallback_poll_timer.stop()
+        w = self._live_stream_worker
+        self._live_stream_worker = None
+        if w is not None and not sip.isdeleted(w):
+            try:
+                w.stop_stream()
+            except RuntimeError:
+                pass
+
+    def _toggle_live_updates(self):
+        self._live_enabled = not self._live_enabled
+        if self._live_enabled:
+            self._apply_live_badge_style("connecting")
+            self._start_live_stream()
+        else:
+            self._stop_live_stream()
+            self._apply_live_badge_style("paused")
+
+    def _on_live_state_changed(self, state: str):
+        if not self._live_enabled:
+            return
+        self._apply_live_badge_style(state)
+
+    def _on_fallback_poll_tick(self):
+        if not self._live_enabled or not self.engine or not self.last_portfolio_data:
+            return
+        if self.isMinimized():
+            return
+        if self.worker_manager.has_running(UpdateWorker) or self.worker_manager.has_running(LivePricePollWorker):
+            return
+
+        now_m = time.monotonic()
+        # When WS is live, only run a quiet 60s sync for symbols that rarely push ticks (e.g. SI=F, CHFTRY=X)
+        min_interval = 58.0 if self._live_state == "live" else 23.0
+        if (now_m - self._last_poll_ts) < min_interval:
+            return
+        self._last_poll_ts = now_m
+
+        # Throttled background SQLite daily snapshot (at most once every 5 minutes, off GUI thread)
+        save_args = None
+        if (now_m - self._last_db_save_ts) >= 300.0:
+            s = self.last_portfolio_data.get("summary") or {}
+            stock_d = to_decimal(s.get("total_value", 0), "0")
+            asset_d = to_decimal(self.last_portfolio_data.get("total_assets_tl", 0), "0")
+            grand_d = stock_d + asset_d
+            if grand_d > Decimal("0"):
+                save_args = (float(grand_d), float(to_decimal(s.get("annual_dividend", 0), "0")), get_current_user_id())
+                self._last_db_save_ts = now_m
+
+        syms = self._collect_live_symbols()
+        pw = LivePricePollWorker(self.engine, syms, save_snapshot_args=save_args, parent=self)
+        pw.quotes_ready.connect(lambda q: self._on_live_quotes_received(q, from_stream=False))
+        self.worker_manager.start(pw)
+
+    def _on_live_quotes_received(self, quotes: dict, from_stream: bool = True):
+        if not self._live_enabled or not quotes or not self.last_portfolio_data:
+            return
+        if from_stream:
+            self._last_ws_tick_ts = time.monotonic()
+            if self._live_state != "live":
+                self._apply_live_badge_style("live")
+
+        updated, changed_keys = apply_live_quotes_to_snapshot(
+            self.last_portfolio_data, quotes, fx_spot_cache=self._fx_spot_cache
+        )
+        self.last_portfolio_data = updated
+
+        s = updated.get("summary") or {}
+        ts = s.get("timestamp", datetime.now().strftime("%H:%M:%S"))
+        self.lbl_live_clock.setText(ts)
+        self.lbl_last_sync.setVisible(False)
+
+        if not changed_keys:
+            return
+
+        # 1. Patch Hero Balance Card & Sidebar Rates in-place (Decimal precision)
+        details = updated.get("details") or []
+        market = updated.get("market") or {}
+        fx_map = market.get("Döviz") or {}
+        mtl_map = market.get("Madenler") or {}
+        user_assets = updated.get("user_assets") or {}
+
+        total_hisse_dec = to_decimal(s.get("total_value", 0), "0")
+        total_pl_dec = to_decimal(s.get("total_pl", 0), "0")
+        total_pl_pct = float(to_decimal(s.get("total_pl_pct", 0), "0"))
+        total_asset_dec = to_decimal(updated.get("total_assets_tl", 0), "0")
+
+        usd_rate = float(to_decimal(fx_map.get("Dolar", 0), "0"))
+        gold_rate = float(to_decimal(mtl_map.get("Gram Altın", 0), "0"))
+        self.lbl_live_rates.setText(f"USD {_format_tr_decimal(usd_rate, 2)} ₺ • Gr {_format_tr_decimal(gold_rate, 0)} ₺")
+
+        self.lbl_info.setText(self._format_hero_balance_html(total_hisse_dec))
+        net_val_txt = self.format_currency(total_hisse_dec + total_asset_dec)
+        self.lbl_total.setText(
+            f"<span style='color:{TEXT_MUTED};'>Net Varlık</span>&nbsp;&nbsp;"
+            f"<span style='color:#CBD5E1; font-family:{MONO_FONT}; font-weight:700;'>{net_val_txt}</span>"
+        )
+        if details:
+            pl_pos = total_pl_dec >= Decimal("0")
+            pl_clr = ACCENT_EMERALD if pl_pos else "#EF4444"
+            pl_bg = "rgba(16, 185, 129, 0.12)" if pl_pos else "rgba(239, 68, 68, 0.12)"
+            pct_str = f"+%{_format_tr_decimal(abs(total_pl_pct), 2)}" if pl_pos else f"-%{_format_tr_decimal(abs(total_pl_pct), 2)}"
+            pl_money = self.format_currency(total_pl_dec, signed=True)
+            self.lbl_hero_pl.setText(f"{pl_money}  ({pct_str})")
+            self.lbl_hero_pl.setStyleSheet(
+                f"color: {pl_clr}; background: {pl_bg}; border-radius: 6px; padding: 2px 8px; "
+                f"font-size: 11px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
+            )
+            self.lbl_hero_pl.setVisible(True)
+
+        # 2. Patch StockLedgerRow widgets in-place (zero rebuild, preserves hover/scroll!)
+        tot_hisse_d = total_hisse_dec
+        for item in details:
+            ticker = str(item.get("ticker", ""))
+            nt = normalize_ticker(ticker)
+            row = self._stock_rows.get(nt)
+            if row is None or sip.isdeleted(row):
+                continue
+            price_d = to_decimal(item.get("price", 0), "0")
+            lot = int(to_decimal(item.get("lot", 0), "0"))
+            cost_d = to_decimal(item.get("cost", 0), "0")
+            total_val_d = to_decimal(item.get("total_val", 0), "0")
+            pl_d = to_decimal(item.get("profit_loss", 0), "0")
+            pl_pct = float(to_decimal(item.get("profit_loss_pct", 0), "0"))
+            daily_chg = float(to_decimal(item.get("daily_change_pct", 0), "0"))
+            port_pct = float((total_val_d / tot_hisse_d) * Decimal("100")) if tot_hisse_d > Decimal("0") else 0.0
+
+            price_f = float(price_d)
+            prev_seen = self._previous_prices.get(ticker)
+            flash_dir = 0
+            if (nt in changed_keys or ticker in changed_keys) and prev_seen is not None and abs(price_f - prev_seen) > 1e-4:
+                flash_dir = 1 if price_f > prev_seen else -1
+            self._previous_prices[ticker] = price_f
+
+            lot_str = "••• Adet" if self.privacy_mode else f"{_format_tr_decimal(lot, 0)} Adet"
+            subtitle = f"{lot_str}  •  Ort. {self.format_currency(cost_d, maskable=False)}  •  Son {self.format_currency(price_d, maskable=False)}"
+            d_sign = "+" if daily_chg > 0 else ""
+            daily_text = f"{d_sign}%{_format_tr_decimal(daily_chg, 2)}" if daily_chg >= 0 else f"-%{_format_tr_decimal(abs(daily_chg), 2)}"
+            pl_pos = pl_d >= Decimal("0")
+            pct_str = f"+%{_format_tr_decimal(abs(pl_pct), 2)}" if pl_pos else f"-%{_format_tr_decimal(abs(pl_pct), 2)}"
+            pl_text = f"{self.format_currency(pl_d, signed=True)}  ({pct_str})"
+
+            row.update_live_quote(
+                subtitle_text=subtitle,
+                daily_text=daily_text,
+                daily_positive=(daily_chg >= 0),
+                value_text=self.format_currency(total_val_d),
+                pl_text=pl_text,
+                pl_positive=pl_pos,
+                weight_pct=port_pct,
+                flash_direction=flash_dir,
+            )
+
+        # 3. Patch FavoriteLedgerRow widgets in-place
+        for item in updated.get("favorites_details") or []:
+            ticker = str(item.get("ticker", ""))
+            nt = normalize_ticker(ticker)
+            row = self._fav_rows.get(nt)
+            if row is None or sip.isdeleted(row):
+                continue
+            if self.base_currency == "TRY" and nt not in changed_keys and ticker not in changed_keys:
+                continue
+            price_d = to_decimal(item.get("price", 0), "0")
+            prev_d = to_decimal(item.get("previous_close", price_d), "0")
+            change = float(((price_d - prev_d) / prev_d) * Decimal("100")) if prev_d > Decimal("0") else 0.0
+            chg_txt = f"+%{_format_tr_decimal(abs(change), 2)}" if change >= 0 else f"-%{_format_tr_decimal(abs(change), 2)}"
+            pf = float(price_d)
+            prev_seen = self._previous_prices.get(f"fav:{nt}")
+            fdir = (1 if pf > prev_seen else -1) if (prev_seen is not None and abs(pf - prev_seen) > 1e-4) else 0
+            self._previous_prices[f"fav:{nt}"] = pf
+            row.update_live_quote(self.format_currency(price_d, maskable=False), chg_txt, change >= 0, flash_direction=fdir)
+
+        # 4. Patch AssetLedgerRow widgets in-place when FX/metal rates move
+        for a_name, qty in user_assets.items():
+            if a_name not in changed_keys and self.base_currency == "TRY":
+                continue
+            row = self._asset_rows.get(a_name)
+            if row is None or sip.isdeleted(row):
+                continue
+            unit_d = to_decimal(fx_map.get(a_name, mtl_map.get(a_name, 0)), "0")
+            qty_d = to_decimal(qty, "0")
+            total_d = qty_d * unit_d
+            qty_txt = "•••" if self.privacy_mode else _format_tr_decimal(float(qty_d), 2)
+            sub_txt = f"Miktar: {qty_txt}  •  Birim: {self.format_currency(unit_d, maskable=False)}"
+            uf = float(unit_d)
+            prev_u = self._previous_market_prices.get(a_name)
+            fdir = (1 if uf > prev_u else -1) if (prev_u is not None and abs(uf - prev_u) > 1e-6) else 0
+            row.update_live_quote(sub_txt, self.format_currency(total_d), flash_direction=fdir)
+
+        # 5. Patch Piyasalar live price tiles in-place
+        all_mkt = {**fx_map, **mtl_map}
+        for m_name, m_val in all_mkt.items():
+            if m_name not in changed_keys:
+                continue
+            entry = self._market_tile_labels.get(m_name)
+            if not entry:
+                continue
+            val_lbl, decs = entry
+            if sip.isdeleted(val_lbl):
+                continue
+            mf = float(m_val)
+            prev_m = self._previous_market_prices.get(m_name)
+            val_lbl.setText(f"{_format_tr_decimal(mf, decs)} TL" if mf else "—")
+            if prev_m is not None and abs(mf - prev_m) > 1e-6:
+                clr = ACCENT_EMERALD if mf > prev_m else "#EF4444"
+                val_lbl.setStyleSheet(
+                    f"color: {clr}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+                )
+                QTimer.singleShot(
+                    450,
+                    lambda lbl=val_lbl: (
+                        lbl.setStyleSheet(
+                            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+                        )
+                        if not sip.isdeleted(lbl)
+                        else None
+                    ),
+                )
+            self._previous_market_prices[m_name] = mf
+
+        # 6. Refresh Performance KPI strip in-place
+        self.performance_tab.update_kpis(details, self.format_currency)
 
     def _render_all_views(self, data: dict, is_live_refresh: bool = False):
         s = data.get("summary", {})
@@ -1147,7 +1487,8 @@ class FinanceApp(QMainWindow):
 
         usd_rate = float(to_decimal(m.get("Döviz", {}).get("Dolar", 0), "0"))
         gold_rate = float(to_decimal(m.get("Madenler", {}).get("Gram Altın", 0), "0"))
-        self.lbl_last_sync.setText(f"Güncelleme: {ts}")
+        self.lbl_live_clock.setText(ts)
+        self.lbl_last_sync.setVisible(False)
         self.lbl_live_rates.setText(f"USD {_format_tr_decimal(usd_rate, 2)} ₺ • Gr {_format_tr_decimal(gold_rate, 0)} ₺")
 
         # Compute total FX/metal assets via Decimal
@@ -1224,6 +1565,7 @@ class FinanceApp(QMainWindow):
 
     def populate_portfolio(self, details: list, total_hisse_val: float, is_live_refresh: bool = False):
         self._clear_vbox(self.port_vbox)
+        self._stock_rows = {}
 
         if not details:
             self.lbl_pos_count.setText("Pozisyonlar (0)")
@@ -1325,6 +1667,7 @@ class FinanceApp(QMainWindow):
             row.context_menu_requested.connect(self.show_context_menu)
             if self._analyzing_ticker and normalize_ticker(ticker) == self._analyzing_ticker:
                 row.set_analyzing(True)
+            self._stock_rows[normalize_ticker(ticker)] = row
             self.port_vbox.insertWidget(self.port_vbox.count() - 1, row)
 
     # ── Dividends Page Population ──
@@ -1449,6 +1792,7 @@ class FinanceApp(QMainWindow):
 
     def populate_favorites(self, fav_details: list):
         self._clear_vbox(self.fav_vbox)
+        self._fav_rows = {}
         valid_favs = [f for f in (fav_details or []) if f.get("status") == "success"]
         if not valid_favs:
             lbl = QLabel("Henüz favori hisse eklenmedi.\nYukarıdan hisse seçip '+ Ekle' butonuna basabilirsiniz.")
@@ -1484,10 +1828,14 @@ class FinanceApp(QMainWindow):
             row.ai_requested.connect(self.run_ai_analysis)
             row.remove_requested.connect(self.toggle_favorite)
             row.context_menu_requested.connect(self.show_context_menu)
+            nt = normalize_ticker(ticker)
+            self._fav_rows[nt] = row
+            self._previous_prices[f"fav:{nt}"] = float(price_d)
             self.fav_vbox.insertWidget(self.fav_vbox.count() - 1, row)
 
     def populate_assets(self, user_assets: dict, forex: dict, metals: dict):
         self._clear_vbox(self.asset_vbox)
+        self._asset_rows = {}
         active_items = [(n, q) for n, q in (user_assets or {}).items() if to_decimal(q, "0") > Decimal("0")]
         if not active_items:
             lbl = QLabel("Henüz döviz veya değerli maden varlığı eklenmedi.\n'+ Varlık Ekle' veya 'Görselden Aktar' kullanabilirsiniz.")
@@ -1514,6 +1862,7 @@ class FinanceApp(QMainWindow):
             )
             row.chart_requested.connect(self._open_market_chart)
             row.delete_requested.connect(self.delete_asset_item)
+            self._asset_rows[name] = row
             self.asset_vbox.insertWidget(self.asset_vbox.count() - 1, row)
 
     def _clear_grid(self, grid: QGridLayout):
@@ -1544,8 +1893,12 @@ class FinanceApp(QMainWindow):
         v.setSpacing(2)
         v.addWidget(QLabel(name, styleSheet=f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-weight: 600; background: transparent; border: none;"))
         val_txt = f"{_format_tr_decimal(float(value), decimals)} TL" if value else "—"
-        v.addWidget(QLabel(val_txt, styleSheet=f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"))
+        val_lbl = QLabel(val_txt, styleSheet=f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
+        v.addWidget(val_lbl)
         lay.addLayout(v, 1)
+        self._market_tile_labels[name] = (val_lbl, decimals)
+        if value:
+            self._previous_market_prices[name] = float(value)
         return tile
 
     def _open_market_chart(self, ticker: str) -> None:
@@ -1555,6 +1908,7 @@ class FinanceApp(QMainWindow):
     def populate_market(self, forex: dict, metals: dict):
         self._clear_grid(self.forex_grid)
         self._clear_grid(self.metals_grid)
+        self._market_tile_labels = {}
         cols = 3
         for i, (name, val) in enumerate((forex or {}).items()):
             tile = self._make_price_tile(name, val, 4, is_metal=False)

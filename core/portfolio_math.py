@@ -357,6 +357,232 @@ def calculate_summary_data(results: dict) -> dict:
     }
 
 
+_FX_SYMBOL_TO_NAME = {
+    "USDTRY=X": "Dolar",
+    "EURTRY=X": "Euro",
+    "GBPTRY=X": "Sterlin",
+    "CHFTRY=X": "İsviçre Frangı",
+}
+
+
+def apply_live_quotes_to_snapshot(snapshot: dict, quotes: dict, fx_spot_cache: dict = None) -> tuple:
+    """
+    Applies a batch of live quote ticks ({symbol: {"price": ..., "change_percent": ...}})
+    onto an existing portfolio snapshot using pure Decimal arithmetic.
+    Recomputes stock P/L, portfolio totals, favorites, FX rates, all 11 derived precious metals,
+    and total FX/metal asset value without mutating caller dicts.
+    Returns (updated_snapshot, changed_keys_set).
+    """
+    if not snapshot or not quotes:
+        return snapshot, set()
+
+    # Normalize quote keys while preserving FX/metal symbols (=X, =F)
+    norm_quotes = {}
+    for raw_sym, qdata in quotes.items():
+        if not isinstance(qdata, dict):
+            continue
+        p_dec = to_decimal(qdata.get("price", 0), "0")
+        if p_dec <= Decimal("0"):
+            continue
+        sym_u = str(raw_sym or "").strip().upper()
+        if not sym_u:
+            continue
+        if sym_u in _FX_SYMBOL_TO_NAME or sym_u in ("GC=F", "SI=F") or "=" in sym_u or "-" in sym_u:
+            norm_quotes[sym_u] = qdata
+        else:
+            nt = normalize_ticker(sym_u)
+            if nt:
+                norm_quotes[nt] = qdata
+
+    if not norm_quotes:
+        return snapshot, set()
+
+    changed_keys = set()
+
+    # ── 1. Update FX & Spot Precious Metals ──
+    old_market = snapshot.get("market") or {}
+    fx_map = dict(old_market.get("Döviz") or {})
+    mtl_map = dict(old_market.get("Madenler") or {})
+
+    spot = dict(fx_spot_cache) if fx_spot_cache is not None else {}
+    # Seed missing spot values from existing market snapshot so partial ticks preserve metals
+    for fx_sym, fx_name in _FX_SYMBOL_TO_NAME.items():
+        if fx_sym not in spot:
+            existing_v = to_decimal(fx_map.get(fx_name, 0), "0")
+            if existing_v > Decimal("0"):
+                spot[fx_sym] = existing_v
+    usd_seed = spot.get("USDTRY=X", Decimal("0"))
+    if "GC=F" not in spot and usd_seed > Decimal("0"):
+        gram_g = to_decimal(mtl_map.get("Gram Altın", 0), "0")
+        if gram_g > Decimal("0"):
+            spot["GC=F"] = (gram_g * TROY_OUNCE_GRAMS) / usd_seed
+    if "SI=F" not in spot and usd_seed > Decimal("0"):
+        gram_s = to_decimal(mtl_map.get("Gram Gümüş", 0), "0")
+        if gram_s > Decimal("0"):
+            spot["SI=F"] = (gram_s * TROY_OUNCE_GRAMS) / usd_seed
+
+    metals_dirty = False
+    for fx_sym, fx_name in _FX_SYMBOL_TO_NAME.items():
+        if fx_sym in norm_quotes:
+            new_rate = to_decimal(norm_quotes[fx_sym]["price"], "0")
+            if new_rate > Decimal("0"):
+                new_q4 = float(new_rate.quantize(Q4, rounding=ROUND_HALF_UP))
+                old_v = fx_map.get(fx_name)
+                spot[fx_sym] = new_rate
+                if old_v is None or abs(float(old_v) - new_q4) > 1e-6:
+                    fx_map[fx_name] = new_q4
+                    changed_keys.add(fx_name)
+                    if fx_sym == "USDTRY=X":
+                        metals_dirty = True
+
+    for metal_sym in ("GC=F", "SI=F"):
+        if metal_sym in norm_quotes:
+            new_spot = to_decimal(norm_quotes[metal_sym]["price"], "0")
+            if new_spot > Decimal("0"):
+                old_spot = spot.get(metal_sym, Decimal("0"))
+                if abs(new_spot - old_spot) > Decimal("0.0001"):
+                    spot[metal_sym] = new_spot
+                    metals_dirty = True
+
+    if fx_spot_cache is not None:
+        fx_spot_cache.clear()
+        fx_spot_cache.update(spot)
+
+    if metals_dirty:
+        usd_d = spot.get("USDTRY=X", Decimal("0"))
+        gold_d = spot.get("GC=F", Decimal("0"))
+        silver_d = spot.get("SI=F", Decimal("0"))
+        if usd_d > Decimal("0") and (gold_d > Decimal("0") or silver_d > Decimal("0")):
+            recomputed_metals = compute_metals_from_spot(usd_d, gold_d, silver_d)
+            for m_name, m_val in recomputed_metals.items():
+                if m_val > 0:
+                    old_mv = mtl_map.get(m_name)
+                    if old_mv is None or abs(float(old_mv) - m_val) > 1e-4:
+                        mtl_map[m_name] = m_val
+                        changed_keys.add(m_name)
+
+    # ── 2. Update Portfolio Stocks & Recalculate Summary via Pure Decimal ──
+    total_value_dec = Decimal("0.00")
+    previous_total_dec = Decimal("0.00")
+    total_cost_dec = Decimal("0.00")
+    total_dividend_dec = Decimal("0.00")
+    total_daily_pl_dec = Decimal("0.00")
+    new_details = []
+
+    for raw_item in snapshot.get("details") or []:
+        item = dict(raw_item)
+        raw_t = str(item.get("ticker", ""))
+        nt = normalize_ticker(raw_t)
+        old_price_d = to_decimal(item.get("price", 0), "0")
+        price_d = old_price_d
+        prev_d = to_decimal(item.get("previous_close", old_price_d), "0")
+
+        if nt and nt in norm_quotes:
+            qinfo = norm_quotes[nt]
+            cand_d = to_decimal(qinfo.get("price", 0), "0")
+            if cand_d > Decimal("0"):
+                price_d = cand_d.quantize(Q2, rounding=ROUND_HALF_UP)
+                if price_d != old_price_d.quantize(Q2, rounding=ROUND_HALF_UP):
+                    changed_keys.add(nt)
+                    changed_keys.add(raw_t)
+                # Guard missing previous_close using WS change_percent when available
+                if prev_d <= Decimal("0") and qinfo.get("change_percent") is not None:
+                    chg_p = to_decimal(qinfo.get("change_percent"), "0")
+                    denom = Decimal("1") + (chg_p / Decimal("100"))
+                    if denom > Decimal("0"):
+                        prev_d = (price_d / denom).quantize(Q2, rounding=ROUND_HALF_UP)
+
+        if prev_d <= Decimal("0"):
+            prev_d = price_d
+
+        lot_d = to_decimal(item.get("lot", 0), "0")
+        cost_d = to_decimal(item.get("cost", 0), "0")
+        avg_div_d = to_decimal(item.get("avg_dividend_per_share", 0), "0")
+
+        current_val_d = (price_d * lot_d).quantize(Q2, rounding=ROUND_HALF_UP)
+        prev_val_d = (prev_d * lot_d).quantize(Q2, rounding=ROUND_HALF_UP)
+        pos_cost_d = (cost_d * lot_d).quantize(Q2, rounding=ROUND_HALF_UP)
+        pl_d = ((price_d - cost_d) * lot_d).quantize(Q2, rounding=ROUND_HALF_UP)
+        daily_pl_d = ((price_d - prev_d) * lot_d).quantize(Q2, rounding=ROUND_HALF_UP)
+        ann_div_d = (avg_div_d * lot_d).quantize(Q2, rounding=ROUND_HALF_UP)
+
+        pl_pct_d = ((pl_d / pos_cost_d) * Decimal("100")).quantize(Q2, rounding=ROUND_HALF_UP) if pos_cost_d > Decimal("0") else Decimal("0.00")
+        daily_chg_pct_d = (((price_d - prev_d) / prev_d) * Decimal("100")).quantize(Q2, rounding=ROUND_HALF_UP) if prev_d > Decimal("0") else Decimal("0.00")
+
+        total_value_dec += current_val_d
+        previous_total_dec += prev_val_d
+        total_cost_dec += pos_cost_d
+        total_dividend_dec += ann_div_d
+        total_daily_pl_dec += daily_pl_d
+
+        item["price"] = float(price_d)
+        item["previous_close"] = float(prev_d)
+        item["total_val"] = float(current_val_d)
+        item["profit_loss"] = float(pl_d)
+        item["profit_loss_pct"] = float(pl_pct_d)
+        item["daily_pl"] = float(daily_pl_d)
+        item["daily_change_pct"] = float(daily_chg_pct_d)
+        item["annual_dividend"] = float(ann_div_d)
+        new_details.append(item)
+
+    # ── 3. Update Favorites Quotes ──
+    new_favs = []
+    for raw_fav in snapshot.get("favorites_details") or []:
+        fav = dict(raw_fav)
+        raw_t = str(fav.get("ticker", ""))
+        nt = normalize_ticker(raw_t)
+        if nt and nt in norm_quotes:
+            cand_d = to_decimal(norm_quotes[nt].get("price", 0), "0")
+            if cand_d > Decimal("0"):
+                new_p = cand_d.quantize(Q2, rounding=ROUND_HALF_UP)
+                old_p = to_decimal(fav.get("price", 0), "0").quantize(Q2, rounding=ROUND_HALF_UP)
+                if new_p != old_p:
+                    changed_keys.add(nt)
+                    changed_keys.add(raw_t)
+                fav["price"] = float(new_p)
+        new_favs.append(fav)
+
+    # ── 4. Recompute Total FX/Metal User Assets ──
+    user_assets = snapshot.get("user_assets") or {}
+    total_assets_dec = Decimal("0.00")
+    for a_name, a_qty in user_assets.items():
+        unit_d = to_decimal(fx_map.get(a_name, mtl_map.get(a_name, 0)), "0")
+        total_assets_dec += to_decimal(a_qty, "0") * unit_d
+
+    total_pl_dec = (total_value_dec - total_cost_dec).quantize(Q2, rounding=ROUND_HALF_UP)
+    total_pl_pct_dec = (
+        ((total_pl_dec / total_cost_dec) * Decimal("100")).quantize(Q2, rounding=ROUND_HALF_UP)
+        if total_cost_dec > Decimal("0")
+        else Decimal("0.00")
+    )
+    daily_change_dec = total_daily_pl_dec.quantize(Q2, rounding=ROUND_HALF_UP)
+    daily_change_pct_dec = (
+        ((daily_change_dec / previous_total_dec) * Decimal("100")).quantize(Q2, rounding=ROUND_HALF_UP)
+        if previous_total_dec > Decimal("0")
+        else Decimal("0.00")
+    )
+
+    updated = dict(snapshot)
+    updated["details"] = new_details
+    updated["favorites_details"] = new_favs
+    updated["market"] = {"Döviz": fx_map, "Madenler": mtl_map}
+    updated["total_assets_tl"] = float(total_assets_dec.quantize(Q2, rounding=ROUND_HALF_UP))
+    updated["summary"] = {
+        **(snapshot.get("summary") or {}),
+        "total_value": float(total_value_dec.quantize(Q2, rounding=ROUND_HALF_UP)),
+        "previous_total": float(previous_total_dec.quantize(Q2, rounding=ROUND_HALF_UP)),
+        "total_cost": float(total_cost_dec.quantize(Q2, rounding=ROUND_HALF_UP)),
+        "total_pl": float(total_pl_dec),
+        "total_pl_pct": float(total_pl_pct_dec),
+        "daily_pl": float(daily_change_dec),
+        "daily_change": float(daily_change_dec),
+        "daily_change_pct": float(daily_change_pct_dec),
+        "annual_dividend": float(total_dividend_dec.quantize(Q2, rounding=ROUND_HALF_UP)),
+        "timestamp": datetime.now().strftime("%H:%M:%S"),
+    }
+    return updated, changed_keys
+
+
 def merge_portfolio_entries(
     existing_portfolio: dict,
     existing_assets: dict,

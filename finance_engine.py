@@ -15,7 +15,7 @@ from core.ai_service import GeminiClient
 from core.db import SQLiteManager
 from core.market import MarketDataService
 from core.ocr_service import PortfolioOCRService
-from core.paths import get_app_data_dir, get_logger
+from core.paths import get_app_data_dir, get_logger, get_user_data_dir
 from core.portfolio_math import (
     CANONICAL_ASSET_MAP,
     calculate_summary_data,
@@ -84,6 +84,19 @@ class FinanceEngine:
     def list_usernames(self, limit: int = 6) -> list:
         return self.db.list_usernames(limit=limit)
 
+    def delete_user(self, username: str) -> tuple:
+        """Deletes user from SQLite and removes their local user_data/<username>_data.json if present."""
+        clean_user = (username or "").strip()
+        ok, err = self.db.delete_user(clean_user)
+        if ok and clean_user:
+            json_path = os.path.join(get_user_data_dir(), f"{clean_user}_data.json")
+            try:
+                if os.path.exists(json_path):
+                    os.remove(json_path)
+            except OSError as e:
+                self.logger.error(f"User JSON cleanup error ({clean_user}): {e}")
+        return ok, err
+
     def get_user_creation_date(self, user_id: int):
         return self.db.get_user_creation_date(user_id)
 
@@ -130,6 +143,14 @@ class FinanceEngine:
 
     def fetch_bist_dividends(self, tickers: list) -> list:
         return self.market.fetch_bist_dividends(tickers)
+
+    def fetch_live_quotes_batch(self, symbols: list) -> dict:
+        return self.market.fetch_live_quotes_batch(symbols)
+
+    def stream_live_quotes(self, get_symbols_fn, stop_event, on_batch, on_state=None, coalesce_sec: float = 0.6):
+        return self.market.stream_live_quotes(
+            get_symbols_fn, stop_event, on_batch, on_state=on_state, coalesce_sec=coalesce_sec
+        )
 
     # ── AI & OCR Delegation ──
 

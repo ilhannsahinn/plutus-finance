@@ -8,6 +8,7 @@ dividend scraping, and PDF/Excel report generation off the PyQt5 GUI thread (Rul
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import logging
+import threading
 
 from PyQt5 import sip
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -369,6 +370,29 @@ class UserProfilesWorker(QThread):
                 self.profiles_ready.emit([])
 
 
+class DeleteProfileWorker(QThread):
+    """Permanently deletes a local user account off the GUI thread (Rule 2)."""
+    delete_finished = pyqtSignal(str, bool, str)
+
+    def __init__(self, engine, username: str, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.username = (username or "").strip()
+
+    def run(self):
+        try:
+            if not self.engine:
+                self.delete_finished.emit(self.username, False, "Finans motoru hazır değil.")
+                return
+            ok, err = self.engine.delete_user(self.username)
+            if not self.isInterruptionRequested():
+                self.delete_finished.emit(self.username, bool(ok), str(err or ""))
+        except Exception as e:
+            _LOGGER.error(f"DeleteProfileWorker error ({self.username}): {e}")
+            if not self.isInterruptionRequested():
+                self.delete_finished.emit(self.username, False, str(e))
+
+
 class DividendFetcherThread(QThread):
     """Thin worker delegating BIST100 dividend scraping entirely to FinanceEngine (Rule 1)."""
     dividends_ready = pyqtSignal(list)
@@ -387,4 +411,97 @@ class DividendFetcherThread(QThread):
             _LOGGER.error(f"DividendFetcherThread error: {e}")
             if not self.isInterruptionRequested():
                 self.dividends_ready.emit([])
+
+
+class LiveQuoteStreamWorker(QThread):
+    """
+    Persistent background Yahoo Finance WebSocket push stream (Rule 2 thread safety).
+    Supports dynamic symbol updates and sub-second clean shutdown via threading.Event.
+    """
+
+    quotes_batch = pyqtSignal(dict)
+    connection_state = pyqtSignal(str)  # "connecting" | "live" | "fallback" | "paused"
+
+    def __init__(self, engine, symbols: list, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self._sym_lock = threading.Lock()
+        self._symbols = list(symbols or [])
+        self._stop_event = threading.Event()
+
+    def update_symbols(self, symbols: list):
+        with self._sym_lock:
+            self._symbols = list(symbols or [])
+
+    def _get_symbols(self) -> list:
+        with self._sym_lock:
+            return list(self._symbols)
+
+    def stop_stream(self):
+        self._stop_event.set()
+        self.requestInterruption()
+
+    def requestInterruption(self):
+        self._stop_event.set()
+        super().requestInterruption()
+
+    def run(self):
+        if not self.engine:
+            self.connection_state.emit("fallback")
+            return
+        try:
+            def _on_batch(batch: dict):
+                if batch and not self._stop_event.is_set():
+                    self.quotes_batch.emit(batch)
+
+            def _on_state(state: str):
+                if not self._stop_event.is_set():
+                    self.connection_state.emit(state)
+
+            self.engine.stream_live_quotes(
+                self._get_symbols,
+                self._stop_event,
+                _on_batch,
+                on_state=_on_state,
+                coalesce_sec=0.6,
+            )
+        except Exception as e:
+            _LOGGER.error(f"LiveQuoteStreamWorker error: {e}")
+            if not self._stop_event.is_set():
+                self.connection_state.emit("fallback")
+
+
+class LivePricePollWorker(QThread):
+    """
+    Lightweight 1-batch fallback/sync live quote poller (no news RSS, no 60d history, no dividend scrape).
+    Optionally persists today's portfolio total to SQLite off the GUI thread when requested.
+    """
+
+    quotes_ready = pyqtSignal(dict)
+
+    def __init__(self, engine, symbols: list, save_snapshot_args: tuple = None, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.symbols = list(symbols or [])
+        self.save_snapshot_args = save_snapshot_args  # optional (grand_total, annual_div, user_id)
+
+    def run(self):
+        try:
+            if not self.engine:
+                return
+            if self.save_snapshot_args is not None:
+                try:
+                    g_tot, ann_div, uid = self.save_snapshot_args
+                    if g_tot and float(g_tot) > 0:
+                        self.engine.save_to_db(float(g_tot), float(ann_div or 0.0), user_id=uid)
+                except Exception as se:
+                    _LOGGER.error(f"Live snapshot DB save error: {se}")
+
+            if self.isInterruptionRequested():
+                return
+            quotes = self.engine.fetch_live_quotes_batch(self.symbols)
+            if quotes and not self.isInterruptionRequested():
+                self.quotes_ready.emit(quotes)
+        except Exception as e:
+            _LOGGER.error(f"LivePricePollWorker error: {e}")
 

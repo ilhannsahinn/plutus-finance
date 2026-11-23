@@ -53,7 +53,14 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from ui.config import load_login_prefs, resource_path, save_login_prefs
+from ui.config import (
+    hide_login_profile,
+    load_login_prefs,
+    resource_path,
+    restore_hidden_profiles,
+    save_login_prefs,
+    unhide_login_profile,
+)
 from ui.theme import (
     ACCENT_BLUE,
     ACCENT_CYAN,
@@ -72,7 +79,7 @@ from ui.theme import (
 )
 from ui.portfolio_widgets import VectorIconBadge
 from ui.widgets import FramelessDialogBase, PlutusMenu
-from ui.workers import AuthWorker, UserProfilesWorker
+from ui.workers import AuthWorker, DeleteProfileWorker, UserProfilesWorker
 
 
 class LogoutDialog(FramelessDialogBase):
@@ -347,7 +354,9 @@ class _ObsidianCheckBox(QCheckBox):
 
 
 class _ProfilePillButton(QPushButton):
-    """Sleek quick-select local profile button with painted circular monogram avatar badge."""
+    """Sleek quick-select local profile button with painted circular monogram and hover-reveal remove (✕) button."""
+
+    remove_requested = pyqtSignal(str)
 
     def __init__(self, username: str, accent_hex: str, parent=None):
         super().__init__(parent)
@@ -355,11 +364,26 @@ class _ProfilePillButton(QPushButton):
         self._accent = QColor(accent_hex)
         self._active = False
         self._hovered = False
+        self._close_hovered = False
         self.setFixedHeight(42)
+        self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
-        self.setToolTip(f"'{username}' profili ile hızlı giriş yap")
+        self.setToolTip(f"'{username}' profilini seç (kaldırmak için sağdaki ✕ simgesine tıklayın)")
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+
+    def _close_rect(self) -> QRectF:
+        d = 18.0
+        return QRectF(self.width() - d - 8.0, (self.height() - d) / 2.0, d, d)
+
+    def _show_context_menu(self, pos: QPoint):
+        menu = PlutusMenu(self)
+        act_rm = menu.addAction(f"✕  '{self.username}' profilini kaldır...")
+        res = menu.exec_(self.mapToGlobal(pos))
+        if res == act_rm:
+            self.remove_requested.emit(self.username)
 
     def set_active(self, active: bool):
         if self._active != active:
@@ -373,8 +397,24 @@ class _ProfilePillButton(QPushButton):
 
     def leaveEvent(self, event):
         self._hovered = False
+        self._close_hovered = False
         self.update()
         super().leaveEvent(event)
+
+    def mouseMoveEvent(self, event):
+        in_close = self._close_rect().adjusted(-3, -3, 3, 3).contains(QPointF(event.pos()))
+        if in_close != self._close_hovered:
+            self._close_hovered = in_close
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self._hovered:
+            if self._close_rect().adjusted(-3, -3, 3, 3).contains(QPointF(event.pos())):
+                event.accept()
+                self.remove_requested.emit(self.username)
+                return
+        super().mousePressEvent(event)
 
     def paintEvent(self, _event):
         p = QPainter(self)
@@ -408,11 +448,13 @@ class _ProfilePillButton(QPushButton):
 
         avatar_d = 22.0
         gap = 9.0
-        max_text_w = max(24, int(self.width() - avatar_d - gap - 26))
+        right_reserve = 30 if self._hovered else 14
+        max_text_w = max(24, int(self.width() - avatar_d - gap - 14 - right_reserve))
         elided = fm.elidedText(self.username, Qt.ElideRight, max_text_w)
         text_w = fm.horizontalAdvance(elided)
         total_w = avatar_d + gap + text_w
-        start_x = (self.width() - total_w) / 2.0
+        usable_w = self.width() - (16.0 if self._hovered else 0.0)
+        start_x = max(12.0, (usable_w - total_w) / 2.0)
         avatar_y = (self.height() - avatar_d) / 2.0
 
         # Circular monogram avatar
@@ -438,6 +480,155 @@ class _ProfilePillButton(QPushButton):
         p.setPen(QColor("#FFFFFF" if (self._active or self._hovered) else "#E2E8F0"))
         text_rect = QRectF(start_x + avatar_d + gap, 0, text_w + 4, self.height())
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+
+        # Hover-reveal subtle remove (✕) button on right edge
+        if self._hovered:
+            cr = self._close_rect()
+            if self._close_hovered:
+                p.setBrush(QColor(239, 68, 68, 56))
+                p.setPen(QPen(QColor(248, 113, 113, 160), 1.0))
+                x_clr = QColor("#FCA5A5")
+            else:
+                p.setBrush(QColor(255, 255, 255, 14))
+                p.setPen(Qt.NoPen)
+                x_clr = QColor("#94A3B8")
+            p.drawEllipse(cr)
+            cx, cy = cr.center().x(), cr.center().y()
+            d_x = 3.2
+            p.setPen(QPen(x_clr, 1.5, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(cx - d_x, cy - d_x), QPointF(cx + d_x, cy + d_x))
+            p.drawLine(QPointF(cx + d_x, cy - d_x), QPointF(cx - d_x, cy + d_x))
+
+
+class _RemoveProfileDialog(FramelessDialogBase):
+    """Frameless Bento confirmation dialog offering safe Hide-from-List vs Permanent Delete."""
+
+    def __init__(self, username: str, parent=None):
+        super().__init__(parent=parent, width=470, height=204, fixed=True)
+        self.choice = "cancel"  # "cancel" | "hide" | "delete"
+        self.shell.setStyleSheet(
+            "QFrame#DialogShell { "
+            "background-color: #121722; "
+            "border: 1px solid rgba(255, 255, 255, 0.11); "
+            "border-top: 2px solid #EF4444; "
+            "border-radius: 14px; }"
+        )
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(0)
+
+        top_w = QWidget(self.shell)
+        top_w.setStyleSheet("background: transparent;")
+        top_lay = QHBoxLayout(top_w)
+        top_lay.setContentsMargins(22, 20, 22, 18)
+        top_lay.setSpacing(15)
+
+        top_lay.addWidget(
+            VectorIconBadge(
+                "trash",
+                size=42,
+                icon_color="#F87171",
+                bg_color="rgba(239, 68, 68, 0.14)",
+                border_color="rgba(239, 68, 68, 0.34)",
+                radius=12,
+                parent=top_w,
+            ),
+            0,
+            Qt.AlignTop,
+        )
+
+        txt_col = QVBoxLayout()
+        txt_col.setSpacing(6)
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
+        lbl_t = QLabel("Profili Kaldır")
+        lbl_t.setStyleSheet(
+            f"font-size: 15px; font-weight: 800; color: {TEXT_PRIMARY}; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        pill_u = QLabel(f"@{username}")
+        pill_u.setFixedHeight(22)
+        pill_u.setAlignment(Qt.AlignCenter)
+        pill_u.setStyleSheet(
+            f"background: rgba(56, 189, 248, 0.12); color: {ACCENT_CYAN}; "
+            "border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 6px; "
+            f"padding: 0 9px; font-size: 10.5px; font-weight: 700; font-family: {MONO_FONT};"
+        )
+        hdr_row.addWidget(lbl_t)
+        hdr_row.addStretch()
+        hdr_row.addWidget(pill_u, 0, Qt.AlignVCenter)
+        txt_col.addLayout(hdr_row)
+
+        lbl_d = QLabel(
+            "Bu profili yalnızca hızlı giriş listesinden gizleyebilir veya yerel hesap ile portföy kayıtlarını kalıcı olarak silebilirsiniz."
+        )
+        lbl_d.setWordWrap(True)
+        lbl_d.setStyleSheet(
+            f"font-size: 12px; color: {TEXT_SECONDARY}; font-family: {SANS_FONT}; line-height: 1.4; "
+            "background: transparent; border: none;"
+        )
+        txt_col.addWidget(lbl_d)
+        top_lay.addLayout(txt_col, 1)
+        self.body_layout.addWidget(top_w, 1)
+
+        footer = QFrame(self.shell)
+        footer.setFixedHeight(58)
+        footer.setStyleSheet(
+            "QFrame { background: #0D1119; border: none; border-top: 1px solid rgba(255, 255, 255, 0.07); "
+            "border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }"
+        )
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(18, 0, 18, 0)
+        f_lay.setSpacing(8)
+
+        btn_cancel = QPushButton("Vazgeç")
+        btn_cancel.setFixedHeight(34)
+        btn_cancel.setCursor(Qt.PointingHandCursor)
+        btn_cancel.setFocusPolicy(Qt.NoFocus)
+        btn_cancel.setStyleSheet(
+            "QPushButton { background: transparent; color: #94A3B8; border: 1px solid rgba(255,255,255,0.10); "
+            f"border-radius: 8px; padding: 0 13px; font-size: 11.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
+            "QPushButton:hover { background: #1A2232; color: #FFFFFF; }"
+        )
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_hide = QPushButton("Listeden Kaldır")
+        btn_hide.setFixedHeight(34)
+        btn_hide.setCursor(Qt.PointingHandCursor)
+        btn_hide.setFocusPolicy(Qt.NoFocus)
+        btn_hide.setStyleSheet(
+            "QPushButton { background: rgba(56, 189, 248, 0.14); color: #38BDF8; "
+            "border: 1px solid rgba(56, 189, 248, 0.36); border-radius: 8px; padding: 0 14px; "
+            f"font-size: 11.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            "QPushButton:hover { background: rgba(56, 189, 248, 0.24); color: #FFFFFF; }"
+        )
+        btn_hide.clicked.connect(self._choose_hide)
+
+        btn_del = QPushButton("Hesabı Sil")
+        btn_del.setFixedHeight(34)
+        btn_del.setCursor(Qt.PointingHandCursor)
+        btn_del.setFocusPolicy(Qt.NoFocus)
+        btn_del.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #EF4444, stop:1 #DC2626); "
+            "color: #FFFFFF; border: 1px solid rgba(252, 165, 165, 0.35); border-radius: 8px; padding: 0 14px; "
+            f"font-size: 11.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            "QPushButton:hover { background: #F87171; }"
+        )
+        btn_del.clicked.connect(self._choose_delete)
+
+        f_lay.addWidget(btn_cancel)
+        f_lay.addStretch()
+        f_lay.addWidget(btn_hide)
+        f_lay.addWidget(btn_del)
+        self.body_layout.addWidget(footer)
+        self.center_on_parent()
+
+    def _choose_hide(self):
+        self.choice = "hide"
+        self.accept()
+
+    def _choose_delete(self):
+        self.choice = "delete"
+        self.accept()
 
 
 class _AuthInputRow(QFrame):
@@ -1011,18 +1202,12 @@ class LoginDialog(FramelessDialogBase):
         self.inp_pass.returnPressed.connect(self._do_login)
         pass_row = _AuthInputRow(self.inp_pass, is_password=True, parent=w)
 
-        # Remember-me row + local security tag
+        # Remember-me row
         opt_row = QHBoxLayout()
         opt_row.setContentsMargins(2, 0, 2, 0)
         self.chk_remember = _ObsidianCheckBox("Son kullanıcıyı hatırla", w)
-        lbl_sec = QLabel("Yerel SQLite Kasa")
-        lbl_sec.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 600; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
         opt_row.addWidget(self.chk_remember)
         opt_row.addStretch()
-        opt_row.addWidget(lbl_sec)
 
         # Styled error alert banner
         self.lbl_login_err = QLabel("")
@@ -1173,7 +1358,10 @@ class LoginDialog(FramelessDialogBase):
     def _populate_profile_buttons(self, usernames: list):
         if sip.isdeleted(self) or sip.isdeleted(self.profiles_box):
             return
-        self._all_profiles = list(usernames or [])
+        self._raw_profiles = list(usernames or [])
+        hidden_set = {h.lower() for h in load_login_prefs().get("hidden_profiles", [])}
+        self._all_profiles = [u for u in self._raw_profiles if u.lower() not in hidden_set]
+        self._hidden_count = len(self._raw_profiles) - len(self._all_profiles)
         self._profile_buttons.clear()
         while self.profiles_row.count():
             item = self.profiles_row.takeAt(0)
@@ -1184,12 +1372,20 @@ class LoginDialog(FramelessDialogBase):
                 w.deleteLater()
 
         if not self._all_profiles:
-            btn_first = QPushButton("İlk Yerel Profilinizi Oluşturun  →")
-            btn_first.setFixedHeight(42)
-            btn_first.setCursor(Qt.PointingHandCursor)
-            btn_first.setStyleSheet(self._PROFILE_BTN_IDLE)
-            btn_first.clicked.connect(lambda: self._switch(1))
-            self.profiles_row.addWidget(btn_first, 1)
+            if self._hidden_count > 0:
+                btn_restore = QPushButton(f"Gizlenen Profilleri Göster ({self._hidden_count})")
+                btn_restore.setFixedHeight(42)
+                btn_restore.setCursor(Qt.PointingHandCursor)
+                btn_restore.setStyleSheet(self._PROFILE_BTN_IDLE)
+                btn_restore.clicked.connect(self._restore_all_hidden_profiles)
+                self.profiles_row.addWidget(btn_restore, 1)
+            else:
+                btn_first = QPushButton("İlk Yerel Profilinizi Oluşturun  →")
+                btn_first.setFixedHeight(42)
+                btn_first.setCursor(Qt.PointingHandCursor)
+                btn_first.setStyleSheet(self._PROFILE_BTN_IDLE)
+                btn_first.clicked.connect(lambda: self._switch(1))
+                self.profiles_row.addWidget(btn_first, 1)
             return
 
         visible = self._all_profiles[:2]
@@ -1198,14 +1394,17 @@ class LoginDialog(FramelessDialogBase):
             dot_clr = profile_accents[idx % len(profile_accents)]
             btn = _ProfilePillButton(uname, dot_clr, self.profiles_box)
             btn.clicked.connect(lambda _, u=uname: self._select_profile(u))
+            btn.remove_requested.connect(self._prompt_remove_profile)
             self._profile_buttons[uname.lower()] = btn
             self.profiles_row.addWidget(btn, 1)
 
-        if len(self._all_profiles) > 2:
-            btn_more = QPushButton(f"+{len(self._all_profiles) - 2}")
+        overflow_count = max(0, len(self._all_profiles) - 2)
+        if overflow_count > 0 or self._hidden_count > 0:
+            more_lbl = f"+{overflow_count}" if overflow_count > 0 else "•••"
+            btn_more = QPushButton(more_lbl)
             btn_more.setFixedSize(46, 42)
             btn_more.setCursor(Qt.PointingHandCursor)
-            btn_more.setToolTip("Diğer kayıtlı profilleri göster")
+            btn_more.setToolTip("Diğer profilleri göster veya yönet")
             btn_more.setStyleSheet(self._PROFILE_BTN_IDLE)
             btn_more.clicked.connect(lambda _, b=btn_more: self._open_more_profiles_menu(b))
             self.profiles_row.addWidget(btn_more)
@@ -1214,10 +1413,57 @@ class LoginDialog(FramelessDialogBase):
 
     def _open_more_profiles_menu(self, anchor: QPushButton):
         menu = PlutusMenu(self)
-        for uname in self._all_profiles[2:]:
+        overflow = self._all_profiles[2:]
+        for uname in overflow:
             act = menu.addAction(f"●  {uname}")
             act.triggered.connect(lambda _, u=uname: self._select_profile(u))
+        if overflow:
+            menu.addSeparator()
+            for uname in overflow:
+                act_rm = menu.addAction(f"✕  '{uname}' profilini kaldır...")
+                act_rm.triggered.connect(lambda _, u=uname: self._prompt_remove_profile(u))
+        if self._hidden_count > 0:
+            if overflow:
+                menu.addSeparator()
+            act_rest = menu.addAction(f"↺  Gizlenen profilleri göster ({self._hidden_count})")
+            act_rest.triggered.connect(self._restore_all_hidden_profiles)
         menu.exec_(anchor.mapToGlobal(QPoint(0, anchor.height() + 4)))
+
+    def _prompt_remove_profile(self, username: str):
+        dlg = _RemoveProfileDialog(username, self)
+        if dlg.exec_() != _RemoveProfileDialog.Accepted:
+            return
+        if dlg.choice == "hide":
+            hide_login_profile(username)
+            if self.inp_user.text().strip().lower() == username.lower():
+                self.inp_user.clear()
+                self.inp_pass.clear()
+            self._populate_profile_buttons(getattr(self, "_raw_profiles", self._all_profiles))
+        elif dlg.choice == "delete":
+            if not self.engine or self.worker_manager.has_running(DeleteProfileWorker):
+                return
+            w = DeleteProfileWorker(self.engine, username, self)
+            w.delete_finished.connect(self._on_profile_deleted)
+            self.worker_manager.start(w)
+
+    def _on_profile_deleted(self, username: str, ok: bool, err_msg: str):
+        if sip.isdeleted(self):
+            return
+        if ok:
+            unhide_login_profile(username)
+            prefs = load_login_prefs()
+            if prefs.get("last_username", "").lower() == username.lower():
+                save_login_prefs(prefs.get("remember_me", True), "")
+            if self.inp_user.text().strip().lower() == username.lower():
+                self.inp_user.clear()
+                self.inp_pass.clear()
+            self._load_local_profiles()
+        elif err_msg:
+            self._show_login_err(err_msg)
+
+    def _restore_all_hidden_profiles(self):
+        restore_hidden_profiles()
+        self._populate_profile_buttons(getattr(self, "_raw_profiles", []))
 
     def _select_profile(self, username: str):
         self.inp_user.setText(username)
@@ -1330,6 +1576,7 @@ class LoginDialog(FramelessDialogBase):
             self.btn_login.setEnabled(True)
             self.btn_login.setText("Giriş Yap")
             if ok and uid is not None:
+                unhide_login_profile(username)
                 save_login_prefs(self.chk_remember.isChecked(), username)
                 self.result_username = username
                 self.result_user_id = int(uid)

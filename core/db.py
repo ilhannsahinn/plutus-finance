@@ -266,6 +266,29 @@ class SQLiteManager:
             self.logger.error(f"list_usernames error: {e}")
             return []
 
+    def delete_user(self, username: str) -> tuple:
+        """Permanently deletes a local user and their SQLite portfolio history (parameterized SQL)."""
+        clean_user = (username or "").strip()
+        if not clean_user:
+            return False, "Geçersiz kullanıcı adı."
+        with _DB_LOCK:
+            try:
+                with self._connect() as conn:
+                    row = conn.execute(
+                        "SELECT id FROM users WHERE username = ?",
+                        (clean_user,),
+                    ).fetchone()
+                    if not row:
+                        return False, "Kullanıcı bulunamadı."
+                    uid = int(row[0])
+                    conn.execute("DELETE FROM portfolio_history WHERE user_id = ?", (uid,))
+                    conn.execute("DELETE FROM daily_portfolio_value WHERE user_id = ?", (uid,))
+                    conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+                return True, None
+            except Exception as e:
+                self.logger.error(f"delete_user error ({clean_user}): {e}")
+                return False, f"Profil silinirken hata oluştu: {e}"
+
     def get_user_creation_date(self, user_id: int):
         """Returns the user's registration date (YYYY-MM-DD) or None."""
         try:

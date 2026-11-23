@@ -777,3 +777,210 @@ class MarketDataService:
         atomic_write_json(json_path, results, indent=4)
         return results
 
+    # ── Lightweight Live Quote Batch & Real-Time WebSocket Stream ──
+
+    @staticmethod
+    def _clean_live_symbols(symbols: list) -> list:
+        """Deduplicates and normalizes BIST, FX (=X), and commodity (=F) symbols for live feeds."""
+        out = []
+        seen = set()
+        for raw in symbols or []:
+            s = str(raw or "").strip().upper()
+            if not s:
+                continue
+            if "=" in s or "-" in s or "." in s:
+                sym = s
+            else:
+                sym = normalize_ticker(s)
+            if sym and sym not in seen:
+                seen.add(sym)
+                out.append(sym)
+        return out
+
+    def fetch_live_quotes_batch(self, symbols: list) -> dict:
+        """
+        Lightweight single-batch live price refresh (period=1d, interval=1m with 5d/1d fallback).
+        Fetches ONLY latest prices — zero 60d history, zero dividend scraping, zero news RSS.
+        Returns {symbol: {"price": float}}.
+        """
+        clean_syms = self._clean_live_symbols(symbols)
+        if not clean_syms:
+            return {}
+
+        quotes = {}
+        try:
+            data = yf.download(
+                clean_syms,
+                period="1d",
+                interval="1m",
+                progress=False,
+                auto_adjust=False,
+                threads=True,
+                timeout=8,
+            )
+            if data is None or data.empty or "Close" not in data:
+                data = yf.download(
+                    clean_syms,
+                    period="5d",
+                    interval="1d",
+                    progress=False,
+                    auto_adjust=False,
+                    threads=True,
+                    timeout=8,
+                )
+            if data is None or data.empty or "Close" not in data:
+                return quotes
+
+            close_obj = data["Close"]
+            if len(clean_syms) == 1 and not hasattr(close_obj, "columns"):
+                series = close_obj.dropna()
+                if not series.empty and _is_finite_num(series.iloc[-1]):
+                    val = float(series.iloc[-1])
+                    if val > 0:
+                        quotes[clean_syms[0]] = {"price": round(val, 4)}
+            else:
+                close_df = close_obj.ffill()
+                if not close_df.empty:
+                    last_row = close_df.iloc[-1]
+                    for sym in clean_syms:
+                        if sym in last_row and _is_finite_num(last_row[sym]):
+                            val = float(last_row[sym])
+                            if val > 0:
+                                quotes[sym] = {"price": round(val, 4)}
+
+            # Update short-lived in-memory quote cache prices so AI/single lookups stay fresh
+            if quotes:
+                now = time.monotonic()
+                with self._quote_cache_lock:
+                    for sym, qd in quotes.items():
+                        cached = self._quote_cache.get(sym)
+                        if cached and isinstance(cached[1], dict):
+                            updated_base = dict(cached[1])
+                            updated_base["price"] = round(float(qd["price"]), 2)
+                            self._quote_cache[sym] = (max(cached[0], now + _QUOTE_TTL_SEC), updated_base)
+        except Exception as e:
+            self.logger.error(f"Live batch quote error: {e}")
+        return quotes
+
+    def stream_live_quotes(
+        self,
+        get_symbols_fn,
+        stop_event: threading.Event,
+        on_batch,
+        on_state=None,
+        coalesce_sec: float = 0.6,
+    ):
+        """
+        Persistent real-time Yahoo Finance WebSocket push stream with:
+        - Clean interruptible recv(timeout=0.5) loop (sub-second shutdown, zero tracebacks)
+        - Dynamic re-subscription when user adds/removes portfolio or favorite symbols
+        - 15s subscribe heartbeat keepalive
+        - 600ms tick coalescing so fast FX ticks never flood the PyQt5 GUI thread
+        - Exponential backoff reconnect (2s -> 30s) with state callbacks ('connecting', 'live', 'fallback')
+        """
+        import base64
+        try:
+            from google.protobuf.json_format import MessageToDict
+            from websockets.sync.client import connect as ws_connect
+            from yfinance.pricing_pb2 import PricingData
+        except Exception as imp_err:
+            self.logger.error(f"Live WebSocket dependencies unavailable: {imp_err}")
+            if callable(on_state):
+                on_state("fallback")
+            return
+
+        ws_url = "wss://streamer.finance.yahoo.com/?version=2"
+        backoff = 2.0
+
+        while not stop_event.is_set():
+            syms = self._clean_live_symbols(get_symbols_fn() if callable(get_symbols_fn) else [])
+            if not syms:
+                stop_event.wait(1.0)
+                continue
+
+            if callable(on_state):
+                on_state("connecting")
+
+            ws = None
+            try:
+                ws = ws_connect(ws_url, open_timeout=8, close_timeout=2)
+                subscribed = set(syms)
+                ws.send(json.dumps({"subscribe": sorted(subscribed)}))
+                last_heartbeat = time.monotonic()
+                last_flush = time.monotonic()
+                pending_batch = {}
+                backoff = 2.0
+
+                if callable(on_state):
+                    on_state("live")
+
+                while not stop_event.is_set():
+                    # Check dynamic symbol additions/removals
+                    desired = set(self._clean_live_symbols(get_symbols_fn() if callable(get_symbols_fn) else []))
+                    added = desired - subscribed
+                    removed = subscribed - desired
+                    if added:
+                        ws.send(json.dumps({"subscribe": sorted(added)}))
+                        subscribed |= added
+                    if removed:
+                        ws.send(json.dumps({"unsubscribe": sorted(removed)}))
+                        subscribed -= removed
+
+                    now_m = time.monotonic()
+                    if subscribed and (now_m - last_heartbeat) >= 15.0:
+                        ws.send(json.dumps({"subscribe": sorted(subscribed)}))
+                        last_heartbeat = now_m
+
+                    try:
+                        raw_msg = ws.recv(timeout=0.5)
+                    except TimeoutError:
+                        raw_msg = None
+
+                    if raw_msg:
+                        try:
+                            payload = json.loads(raw_msg)
+                            b64 = payload.get("message", "")
+                            if b64:
+                                pd_msg = PricingData()
+                                pd_msg.ParseFromString(base64.b64decode(b64))
+                                decoded = MessageToDict(pd_msg, preserving_proto_field_name=True)
+                                sym_id = str(decoded.get("id", "") or "").strip().upper()
+                                price_v = decoded.get("price")
+                                if sym_id and _is_finite_num(price_v) and float(price_v) > 0:
+                                    entry = {"price": round(float(price_v), 4)}
+                                    chg_pct = decoded.get("change_percent")
+                                    if _is_finite_num(chg_pct):
+                                        entry["change_percent"] = round(float(chg_pct), 4)
+                                    pending_batch[sym_id] = entry
+                        except Exception:
+                            pass
+
+                    now_m = time.monotonic()
+                    if pending_batch and (now_m - last_flush) >= coalesce_sec:
+                        batch_copy = dict(pending_batch)
+                        pending_batch.clear()
+                        last_flush = now_m
+                        if callable(on_batch) and not stop_event.is_set():
+                            on_batch(batch_copy)
+
+                # Flush any final pending tick if not stopping
+                if pending_batch and callable(on_batch) and not stop_event.is_set():
+                    on_batch(dict(pending_batch))
+            except Exception as ws_err:
+                if not stop_event.is_set():
+                    self.logger.error(f"Live WebSocket stream interrupted: {ws_err}")
+                    if callable(on_state):
+                        on_state("fallback")
+            finally:
+                if ws is not None:
+                    try:
+                        ws.close()
+                    except Exception:
+                        pass
+
+            if stop_event.is_set():
+                break
+            stop_event.wait(backoff)
+            backoff = min(30.0, backoff * 2.0)
+
+

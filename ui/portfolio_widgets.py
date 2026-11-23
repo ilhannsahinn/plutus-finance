@@ -636,6 +636,12 @@ class AllocationBar(QWidget):
         self.setFixedSize(112, 22)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
+    def set_weight(self, pct: float):
+        new_pct = max(0.0, min(100.0, float(pct or 0.0)))
+        if abs(new_pct - self._pct) > 0.01:
+            self._pct = new_pct
+            self.update()
+
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -949,6 +955,7 @@ class StockLedgerRow(QFrame):
         self.setToolTip(tooltip_text)
 
         border_bottom = "border-bottom: 1px solid rgba(255, 255, 255, 0.06);" if show_divider else "border-bottom: none;"
+        self._border_bottom = border_bottom
         self._idle_qss = (
             f"QFrame#StockLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
         )
@@ -985,15 +992,11 @@ class StockLedgerRow(QFrame):
         )
         top_line.addWidget(lbl_ticker)
 
-        if daily_text:
-            d_clr = ACCENT_EMERALD if daily_positive else "#EF4444"
-            d_bg = "rgba(16, 185, 129, 0.11)" if daily_positive else "rgba(239, 68, 68, 0.11)"
-            lbl_daily = QLabel(daily_text)
-            lbl_daily.setStyleSheet(
-                f"color: {d_clr}; background: {d_bg}; border-radius: 5px; padding: 1px 6px; "
-                f"font-size: 10px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
-            )
-            top_line.addWidget(lbl_daily)
+        self._daily_positive = None
+        self.lbl_daily = QLabel(daily_text or "")
+        self._apply_daily_pill_style(daily_positive)
+        self.lbl_daily.setVisible(bool(daily_text))
+        top_line.addWidget(self.lbl_daily)
 
         self.lbl_analyzing_badge = QLabel("✦ Analiz ediliyor...")
         self.lbl_analyzing_badge.setStyleSheet(
@@ -1005,13 +1008,13 @@ class StockLedgerRow(QFrame):
         top_line.addWidget(self.lbl_analyzing_badge)
         top_line.addStretch()
 
-        lbl_sub = QLabel(subtitle_text)
-        lbl_sub.setStyleSheet(
+        self.lbl_sub = QLabel(subtitle_text)
+        self.lbl_sub.setStyleSheet(
             f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-weight: 500; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         info_col.addLayout(top_line)
-        info_col.addWidget(lbl_sub)
+        info_col.addWidget(self.lbl_sub)
         lay.addLayout(info_col, 3)
 
         # 3. Slim allocation progress bar
@@ -1023,22 +1026,19 @@ class StockLedgerRow(QFrame):
         val_col.setContentsMargins(0, 0, 0, 0)
         val_col.setSpacing(2)
 
-        lbl_val = QLabel(value_text)
-        lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_val.setStyleSheet(
+        self.lbl_val = QLabel(value_text)
+        self.lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_val.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
 
-        pl_clr = ACCENT_EMERALD if pl_positive else "#EF4444"
-        lbl_pl = QLabel(pl_text)
-        lbl_pl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_pl.setStyleSheet(
-            f"color: {pl_clr}; font-size: 11.5px; font-weight: 700; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
-        val_col.addWidget(lbl_val)
-        val_col.addWidget(lbl_pl)
+        self._pl_positive = None
+        self.lbl_pl = QLabel(pl_text)
+        self.lbl_pl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._apply_pl_style(pl_positive)
+        val_col.addWidget(self.lbl_val)
+        val_col.addWidget(self.lbl_pl)
         lay.addLayout(val_col, 2)
 
         # 5. Quiet hover-reveal action icons (fixed width slot so numbers never jump on hover!)
@@ -1082,9 +1082,66 @@ class StockLedgerRow(QFrame):
 
         # Subtle live price-change flash
         if flash_direction != 0:
-            tint = "rgba(16, 185, 129, 0.14)" if flash_direction > 0 else "rgba(239, 68, 68, 0.14)"
-            self.setStyleSheet(f"QFrame#StockLedgerRow {{ background: {tint}; border: none; {border_bottom} }}")
-            QTimer.singleShot(280, self._restore_style)
+            self.trigger_flash(flash_direction)
+
+    def _apply_daily_pill_style(self, daily_positive: bool):
+        flag = bool(daily_positive)
+        if self._daily_positive is flag:
+            return
+        self._daily_positive = flag
+        d_clr = ACCENT_EMERALD if flag else "#EF4444"
+        d_bg = "rgba(16, 185, 129, 0.11)" if flag else "rgba(239, 68, 68, 0.11)"
+        self.lbl_daily.setStyleSheet(
+            f"color: {d_clr}; background: {d_bg}; border-radius: 5px; padding: 1px 6px; "
+            f"font-size: 10px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
+        )
+
+    def _apply_pl_style(self, pl_positive: bool):
+        flag = bool(pl_positive)
+        if self._pl_positive is flag:
+            return
+        self._pl_positive = flag
+        pl_clr = ACCENT_EMERALD if flag else "#EF4444"
+        self.lbl_pl.setStyleSheet(
+            f"color: {pl_clr}; font-size: 11.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+
+    def trigger_flash(self, direction: int):
+        """Briefly tints row background emerald (+1) or coral (-1) without tearing down widgets."""
+        if direction == 0 or self._analyzing or sip.isdeleted(self):
+            return
+        tint = "rgba(16, 185, 129, 0.16)" if direction > 0 else "rgba(239, 68, 68, 0.16)"
+        self.setStyleSheet(f"QFrame#StockLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
+        QTimer.singleShot(360, self._restore_style)
+
+    def update_live_quote(
+        self,
+        subtitle_text: str,
+        daily_text: str,
+        daily_positive: bool,
+        value_text: str,
+        pl_text: str,
+        pl_positive: bool,
+        weight_pct: float,
+        tooltip_text: str = None,
+        flash_direction: int = 0,
+    ):
+        """Zero-flicker in-place quote update preserving hover state, action buttons, and scroll position."""
+        if sip.isdeleted(self):
+            return
+        self.lbl_sub.setText(subtitle_text)
+        self.lbl_daily.setText(daily_text or "")
+        self.lbl_daily.setVisible(bool(daily_text))
+        self._apply_daily_pill_style(daily_positive)
+        self.lbl_val.setText(value_text)
+        self.lbl_pl.setText(pl_text)
+        self._apply_pl_style(pl_positive)
+        self.alloc_bar.set_weight(weight_pct)
+        if tooltip_text is not None:
+            self.setToolTip(tooltip_text)
+        if flash_direction != 0:
+            self.trigger_flash(flash_direction)
 
     def set_analyzing(self, active: bool):
         """Shows or hides the inline violet AI-analyzing pill badge & subtle left accent bar."""
@@ -1150,6 +1207,7 @@ class FavoriteLedgerRow(QFrame):
         self.setCursor(Qt.PointingHandCursor)
 
         border_bottom = "border-bottom: 1px solid rgba(255, 255, 255, 0.06);" if show_divider else "border-bottom: none;"
+        self._border_bottom = border_bottom
         self._idle_qss = f"QFrame#FavoriteLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
         self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: #171E2B; border: none; {border_bottom} }}"
         self.setStyleSheet(self._idle_qss)
@@ -1191,15 +1249,15 @@ class FavoriteLedgerRow(QFrame):
 
         val_col = QVBoxLayout()
         val_col.setSpacing(2)
-        lbl_p = QLabel(price_text)
-        lbl_p.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_p.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
-        chg_clr = ACCENT_EMERALD if change_positive else "#EF4444"
-        lbl_c = QLabel(change_text)
-        lbl_c.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_c.setStyleSheet(f"color: {chg_clr}; font-size: 11.5px; font-weight: 700; font-family: {MONO_FONT}; background: transparent; border: none;")
-        val_col.addWidget(lbl_p)
-        val_col.addWidget(lbl_c)
+        self.lbl_price = QLabel(price_text)
+        self.lbl_price.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_price.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
+        self._change_positive = None
+        self.lbl_change = QLabel(change_text)
+        self.lbl_change.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._apply_change_style(change_positive)
+        val_col.addWidget(self.lbl_price)
+        val_col.addWidget(self.lbl_change)
         lay.addLayout(val_col)
 
         act_slot = QWidget(self)
@@ -1220,6 +1278,31 @@ class FavoriteLedgerRow(QFrame):
 
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.context_menu_requested.emit(pos, self.ticker, self))
+
+    def _apply_change_style(self, change_positive: bool):
+        flag = bool(change_positive)
+        if self._change_positive is flag:
+            return
+        self._change_positive = flag
+        chg_clr = ACCENT_EMERALD if flag else "#EF4444"
+        self.lbl_change.setStyleSheet(
+            f"color: {chg_clr}; font-size: 11.5px; font-weight: 700; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+
+    def _restore_style(self):
+        if not sip.isdeleted(self):
+            self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
+
+    def update_live_quote(self, price_text: str, change_text: str, change_positive: bool, flash_direction: int = 0):
+        if sip.isdeleted(self):
+            return
+        self.lbl_price.setText(price_text)
+        self.lbl_change.setText(change_text)
+        self._apply_change_style(change_positive)
+        if flash_direction != 0:
+            tint = "rgba(16, 185, 129, 0.16)" if flash_direction > 0 else "rgba(239, 68, 68, 0.16)"
+            self.setStyleSheet(f"QFrame#FavoriteLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
+            QTimer.singleShot(360, self._restore_style)
 
     def enterEvent(self, event):
         self._hovered = True
@@ -1277,6 +1360,8 @@ class AssetLedgerRow(QFrame):
         self.setFixedHeight(64)
 
         border_bottom = "border-bottom: 1px solid rgba(255, 255, 255, 0.06);" if show_divider else "border-bottom: none;"
+        self._border_bottom = border_bottom
+        self._hovered = False
         self._idle_qss = f"QFrame#AssetLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
         self._hover_qss = f"QFrame#AssetLedgerRow {{ background: #171E2B; border: none; {border_bottom} }}"
         self.setStyleSheet(self._idle_qss)
@@ -1296,20 +1381,19 @@ class AssetLedgerRow(QFrame):
                 styleSheet=f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; font-family: {SANS_FONT}; background: transparent; border: none;",
             )
         )
-        info.addWidget(
-            QLabel(
-                subtitle_text,
-                styleSheet=f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;",
-            )
+        self.lbl_sub = QLabel(
+            subtitle_text,
+            styleSheet=f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;",
         )
+        info.addWidget(self.lbl_sub)
         lay.addLayout(info, 1)
 
-        lbl_val = QLabel(total_text)
-        lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_val.setStyleSheet(
+        self.lbl_val = QLabel(total_text)
+        self.lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_val.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
         )
-        lay.addWidget(lbl_val)
+        lay.addWidget(self.lbl_val)
 
         act_slot = QWidget(self)
         act_slot.setFixedWidth(68)
@@ -1327,11 +1411,27 @@ class AssetLedgerRow(QFrame):
         al.addWidget(btn_d)
         lay.addWidget(act_slot)
 
+    def _restore_style(self):
+        if not sip.isdeleted(self):
+            self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
+
+    def update_live_quote(self, subtitle_text: str, total_text: str, flash_direction: int = 0):
+        if sip.isdeleted(self):
+            return
+        self.lbl_sub.setText(subtitle_text)
+        self.lbl_val.setText(total_text)
+        if flash_direction != 0:
+            tint = "rgba(16, 185, 129, 0.16)" if flash_direction > 0 else "rgba(239, 68, 68, 0.16)"
+            self.setStyleSheet(f"QFrame#AssetLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
+            QTimer.singleShot(360, self._restore_style)
+
     def enterEvent(self, event):
+        self._hovered = True
         self.setStyleSheet(self._hover_qss)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
+        self._hovered = False
         self.setStyleSheet(self._idle_qss)
         super().leaveEvent(event)
 

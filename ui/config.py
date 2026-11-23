@@ -106,31 +106,74 @@ def save_gemini_api_key(key: str) -> bool:
 
 
 def load_login_prefs() -> dict:
-    """Loads non-sensitive login UX preferences (remember last username only; never passwords)."""
+    """Loads non-sensitive login UX preferences (remember last username & hidden quick-profile list)."""
     path = os.path.join(APP_DATA_DIR, "login_prefs.json")
-    default_prefs = {"remember_me": True, "last_username": ""}
+    default_prefs = {"remember_me": True, "last_username": "", "hidden_profiles": []}
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
+                raw_hidden = data.get("hidden_profiles", [])
+                hidden = [str(u).strip() for u in raw_hidden if str(u or "").strip()] if isinstance(raw_hidden, list) else []
                 return {
                     "remember_me": bool(data.get("remember_me", True)),
                     "last_username": str(data.get("last_username", "") or "").strip(),
+                    "hidden_profiles": hidden,
                 }
         except Exception as e:
             _LOGGER.error(f"Error loading login_prefs.json: {e}")
     return default_prefs
 
 
-def save_login_prefs(remember_me: bool, last_username: str = "") -> bool:
-    """Atomically persists remember-last-username preference in app_data/login_prefs.json."""
+def save_login_prefs(remember_me: bool, last_username: str = "", hidden_profiles: list = None) -> bool:
+    """Atomically persists remember-last-username & hidden quick-profile preferences in app_data/login_prefs.json."""
     path = os.path.join(APP_DATA_DIR, "login_prefs.json")
+    if hidden_profiles is None:
+        hidden_profiles = load_login_prefs().get("hidden_profiles", [])
+    clean_hidden = []
+    seen = set()
+    for u in hidden_profiles or []:
+        s = str(u or "").strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            clean_hidden.append(s)
     payload = {
         "remember_me": bool(remember_me),
         "last_username": (last_username or "").strip() if remember_me else "",
+        "hidden_profiles": clean_hidden,
     }
     return atomic_write_json(path, payload, indent=2)
+
+
+def hide_login_profile(username: str) -> list:
+    """Hides a profile from quick-select login pills without deleting local account data."""
+    clean = (username or "").strip()
+    prefs = load_login_prefs()
+    hidden = list(prefs.get("hidden_profiles", []))
+    if clean and clean.lower() not in {h.lower() for h in hidden}:
+        hidden.append(clean)
+    last_u = prefs.get("last_username", "")
+    if clean and last_u.lower() == clean.lower():
+        last_u = ""
+    save_login_prefs(prefs.get("remember_me", True), last_u, hidden_profiles=hidden)
+    return hidden
+
+
+def unhide_login_profile(username: str) -> list:
+    """Removes a username from hidden quick-select profiles (e.g., when user logs back in manually)."""
+    clean = (username or "").strip()
+    prefs = load_login_prefs()
+    hidden = [h for h in prefs.get("hidden_profiles", []) if h.lower() != clean.lower()]
+    if len(hidden) != len(prefs.get("hidden_profiles", [])):
+        save_login_prefs(prefs.get("remember_me", True), prefs.get("last_username", ""), hidden_profiles=hidden)
+    return hidden
+
+
+def restore_hidden_profiles() -> bool:
+    """Clears the hidden_profiles list so all local accounts appear on the login screen again."""
+    prefs = load_login_prefs()
+    return save_login_prefs(prefs.get("remember_me", True), prefs.get("last_username", ""), hidden_profiles=[])
 
 
 ASSET_TYPES = [
