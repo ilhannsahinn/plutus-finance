@@ -48,6 +48,7 @@ portfolio_history.json
 user_data/
 app_data/
 old_data/
+docs/
 
 # IDE / OS
 .vscode/
