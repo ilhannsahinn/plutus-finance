@@ -248,28 +248,48 @@ class AIChatWorker(QThread):
                 self.response_ready.emit(f"Sohbet hatası: {e}")
 
 
-class AIAnalysisWorker(QThread):
-    """Runs stock AI recommendation off the main GUI thread (replaces blocking run_ai_analysis)."""
-    report_ready = pyqtSignal(str, str)
+class _AnalysisCancelled(Exception):
+    """Internal cooperative cancellation sentinel for AIAnalysisWorker."""
 
-    def __init__(self, engine, ticker: str, api_key: str, parent=None):
+
+class AIAnalysisWorker(QThread):
+    """Runs stock AI recommendation off the main GUI thread with real 3-stage progress, metrics & clean cancel."""
+    stage_changed = pyqtSignal(int, str)
+    report_ready = pyqtSignal(int, str, str, dict)  # request_id, ticker, report, metrics
+
+    def __init__(self, engine, ticker: str, api_key: str, request_id: int = 0, parent=None):
         super().__init__(parent)
         self.engine = engine
         self.ticker = ticker
         self.api_key = api_key
+        self.request_id = int(request_id or 0)
+
+    def _on_stage(self, step: int, message: str):
+        if self.isInterruptionRequested():
+            raise _AnalysisCancelled()
+        self.stage_changed.emit(int(step), str(message))
 
     def run(self):
         try:
             if not self.engine:
-                self.report_ready.emit(self.ticker, "Finans motoru başlatılamadı.")
+                self.report_ready.emit(self.request_id, self.ticker, "Finans motoru başlatılamadı.", {})
                 return
-            report = self.engine.get_ai_recommendation(self.ticker, self.api_key)
+            bundle = self.engine.get_ai_recommendation_bundle(
+                self.ticker, self.api_key, progress_cb=self._on_stage
+            )
             if not self.isInterruptionRequested():
-                self.report_ready.emit(self.ticker, report)
+                self.report_ready.emit(
+                    self.request_id,
+                    self.ticker,
+                    str(bundle.get("report", "")),
+                    dict(bundle.get("metrics") or {}),
+                )
+        except _AnalysisCancelled:
+            return
         except Exception as e:
             _LOGGER.error(f"AIAnalysisWorker error ({self.ticker}): {e}")
             if not self.isInterruptionRequested():
-                self.report_ready.emit(self.ticker, f"Analiz hatası: {e}")
+                self.report_ready.emit(self.request_id, self.ticker, f"Analiz hatası: {e}", {})
 
 
 class ExportReportWorker(QThread):
@@ -327,6 +347,26 @@ class AuthWorker(QThread):
         except Exception as e:
             _LOGGER.error(f"AuthWorker error: {e}")
             self.auth_result.emit(self.action, False, None, f"İşlem hatası: {e}")
+
+
+class UserProfilesWorker(QThread):
+    """Fetches registered local usernames off the GUI thread for quick-select profile chips."""
+    profiles_ready = pyqtSignal(list)
+
+    def __init__(self, engine, limit: int = 6, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.limit = limit
+
+    def run(self):
+        try:
+            names = self.engine.list_usernames(limit=self.limit) if self.engine else []
+            if not self.isInterruptionRequested():
+                self.profiles_ready.emit(names)
+        except Exception as e:
+            _LOGGER.error(f"UserProfilesWorker error: {e}")
+            if not self.isInterruptionRequested():
+                self.profiles_ready.emit([])
 
 
 class DividendFetcherThread(QThread):

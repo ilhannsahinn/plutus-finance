@@ -252,6 +252,20 @@ class SQLiteManager:
             self.logger.error(f"has_any_users error: {e}")
             return False
 
+    def list_usernames(self, limit: int = 6) -> list:
+        """Returns up to `limit` registered local usernames for quick profile selection."""
+        safe_limit = max(1, min(int(limit or 6), 20))
+        try:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT username FROM users ORDER BY id ASC LIMIT ?",
+                    (safe_limit,),
+                ).fetchall()
+            return [str(r[0]).strip() for r in rows if r and r[0] and str(r[0]).strip()]
+        except Exception as e:
+            self.logger.error(f"list_usernames error: {e}")
+            return []
+
     def get_user_creation_date(self, user_id: int):
         """Returns the user's registration date (YYYY-MM-DD) or None."""
         try:

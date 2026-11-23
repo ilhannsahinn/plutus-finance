@@ -30,12 +30,64 @@ from ui.workers import ChartDataWorker
 _LOGGER = get_logger("plutus.ui.chart")
 
 
+_CHROME83_PLOTLY_POLYFILL = """<style>
+html, body, .plotly-graph-div {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: hidden !important;
+  background: #0B0E14 !important;
+}
+</style>
+<script>
+(function() {
+  var origInsert = CSSStyleSheet.prototype.insertRule;
+  CSSStyleSheet.prototype.insertRule = function(rule, idx) {
+    try {
+      return origInsert.call(this, rule, idx);
+    } catch (e) {
+      if (typeof rule === 'string' && rule.indexOf(':focus-visible') !== -1) {
+        try { return origInsert.call(this, rule.replace(/:focus-visible/g, ':focus'), idx); } catch (_) { return 0; }
+      }
+      return 0;
+    }
+  };
+  if (!Object.hasOwn) {
+    Object.hasOwn = function(obj, prop) { return Object.prototype.hasOwnProperty.call(obj, prop); };
+  }
+  if (!Array.prototype.at) {
+    Array.prototype.at = function(n) {
+      n = Math.trunc(n) || 0;
+      if (n < 0) n += this.length;
+      return (n < 0 || n >= this.length) ? undefined : this[n];
+    };
+  }
+  if (!String.prototype.replaceAll) {
+    String.prototype.replaceAll = function(search, repl) { return this.split(search).join(repl); };
+  }
+})();
+</script>"""
+
+
 class ChartDialog(FramelessDialogBase):
     """In-app frameless technical chart terminal with Candlestick/Area, SMA20/50, RSI14, and Cost Basis Line."""
 
     def __init__(self, engine, ticker: str, parent=None):
         super().__init__(parent=parent, width=1100, height=720, fixed=False)
+        # Disable translucent window attribute for Chromium QWebEngineView compositing stability on Windows
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setStyleSheet(f"QDialog {{ background: {BG_CANVAS}; }}")
+        self.shell.setStyleSheet(
+            f"""
+            QFrame#DialogShell {{
+                background-color: {BG_CANVAS};
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                border-radius: 0px;
+            }}
+            """
+        )
         self.engine = engine
         self.ticker = ticker
         self.clean_ticker = ticker.replace(".IS", "")
@@ -70,27 +122,26 @@ class ChartDialog(FramelessDialogBase):
 
         # ── Header Bar ──
         header = QFrame()
-        header.setFixedHeight(58)
+        header.setFixedHeight(54)
         header.setStyleSheet(
             f"""
             QFrame {{
                 background-color: {BG_SURFACE};
-                border-top-left-radius: 14px;
-                border-top-right-radius: 14px;
+                border: none;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.08);
             }}
             """
         )
         h_lay = QHBoxLayout(header)
-        h_lay.setContentsMargins(18, 0, 14, 0)
+        h_lay.setContentsMargins(16, 0, 12, 0)
         h_lay.setSpacing(10)
 
         badge = QLabel(self.clean_ticker)
-        badge.setFixedHeight(30)
+        badge.setFixedHeight(28)
         badge.setAlignment(Qt.AlignCenter)
         badge.setStyleSheet(
             f"background: rgba(56, 189, 248, 0.14); color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.35); "
-            f"border-radius: 7px; padding: 0 12px; font-family: {MONO_FONT}; font-size: 13px; font-weight: 800;"
+            f"border-radius: 7px; padding: 0 12px; font-family: {MONO_FONT}; font-size: 12.5px; font-weight: 800;"
         )
         h_lay.addWidget(badge)
 
@@ -101,12 +152,14 @@ class ChartDialog(FramelessDialogBase):
         h_lay.addWidget(self.lbl_price_summary)
 
         self.lbl_cost_badge = QLabel("")
+        self.lbl_cost_badge.setFixedHeight(26)
+        self.lbl_cost_badge.setAlignment(Qt.AlignCenter)
         self.lbl_cost_badge.setVisible(False)
         h_lay.addWidget(self.lbl_cost_badge)
         h_lay.addStretch()
 
-        self.btn_mode_candle = QPushButton("🕯️ Mum")
-        self.btn_mode_area = QPushButton("📈 Alan")
+        self.btn_mode_candle = QPushButton("Mum")
+        self.btn_mode_area = QPushButton("Alan")
         for b, mode in ((self.btn_mode_candle, "candlestick"), (self.btn_mode_area, "area")):
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedHeight(28)
@@ -114,7 +167,7 @@ class ChartDialog(FramelessDialogBase):
             h_lay.addWidget(b)
 
         sep = QLabel("|")
-        sep.setStyleSheet("color: rgba(255,255,255,0.12); font-size: 16px; border: none; background: transparent;")
+        sep.setStyleSheet("color: rgba(255,255,255,0.12); font-size: 15px; border: none; background: transparent;")
         h_lay.addWidget(sep)
 
         self.period_buttons = {}
@@ -139,13 +192,14 @@ class ChartDialog(FramelessDialogBase):
         h_lay.addWidget(btn_ext)
 
         btn_close = QPushButton("✕")
+        btn_close.setToolTip("Kapat (Esc)")
         btn_close.setCursor(Qt.PointingHandCursor)
         btn_close.setFixedSize(30, 28)
         btn_close.setStyleSheet(
             "QPushButton { background: transparent; color: #94A3B8; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; } "
             "QPushButton:hover { background: #EF4444; color: #FFFFFF; }"
         )
-        btn_close.clicked.connect(self.close)
+        btn_close.clicked.connect(self.reject)
         h_lay.addWidget(btn_close)
 
         self.body_layout.addWidget(header)
@@ -249,11 +303,11 @@ class ChartDialog(FramelessDialogBase):
                 c_clr = "#10B981" if cost_pl_pct >= 0 else "#EF4444"
                 c_sign = "+" if cost_pl_pct >= 0 else ""
                 self.lbl_cost_badge.setText(
-                    f"💼 Maliyetiniz: {self.user_cost:,.2f} TL ({c_sign}{cost_pl_pct:.2f}%)"
+                    f"Maliyet: {self.user_cost:,.2f} TL ({c_sign}{cost_pl_pct:.2f}%)"
                 )
                 self.lbl_cost_badge.setStyleSheet(
-                    f"background: rgba(251, 191, 36, 0.12); color: {c_clr}; border: 1px solid rgba(251, 191, 36, 0.35); "
-                    f"border-radius: 6px; padding: 3px 10px; font-family: {MONO_FONT}; font-size: 11px; font-weight: 700;"
+                    f"background: rgba(251, 191, 36, 0.11); color: {c_clr}; border: 1px solid rgba(251, 191, 36, 0.30); "
+                    f"border-radius: 6px; padding: 0 10px; font-family: {MONO_FONT}; font-size: 11px; font-weight: 700;"
                 )
                 self.lbl_cost_badge.setVisible(True)
 
@@ -313,10 +367,11 @@ class ChartDialog(FramelessDialogBase):
 
             fig.update_layout(
                 template="plotly_dark",
+                autosize=True,
                 xaxis_rangeslider_visible=False,
                 paper_bgcolor=BG_CANVAS,
                 plot_bgcolor=BG_CANVAS,
-                margin=dict(l=16, r=16, t=18, b=16),
+                margin=dict(l=52, r=20, t=26, b=28),
                 font=dict(family="JetBrains Mono, Consolas, Segoe UI", size=11, color="#94A3B8"),
                 hovermode="x unified",
                 legend=dict(
@@ -329,13 +384,18 @@ class ChartDialog(FramelessDialogBase):
             fig.update_yaxes(title_text=f"Fiyat ({self.unit_label})", row=1, col=1)
             fig.update_yaxes(title_text="RSI", range=[0, 100], row=2, col=1)
 
-            # Inline plotly.js works 100% offline and in frozen single-file builds
-            fig.write_html(
-                self._chart_html_path,
+            # Inline plotly.js + Chrome 83 (:focus-visible / ES2021) polyfill works 100% offline in PyQt5 WebEngine
+            html_str = fig.to_html(
                 include_plotlyjs="inline",
                 full_html=True,
                 config={"displayModeBar": False, "responsive": True},
             )
+            if "<head>" in html_str:
+                html_str = html_str.replace("<head>", "<head>\n" + _CHROME83_PLOTLY_POLYFILL, 1)
+            else:
+                html_str = _CHROME83_PLOTLY_POLYFILL + html_str
+            with open(self._chart_html_path, "w", encoding="utf-8") as fh:
+                fh.write(html_str)
             self.web.load(QUrl.fromLocalFile(self._chart_html_path))
         except Exception as e:
             _LOGGER.error(f"Chart render error ({self.ticker}): {e}")
@@ -344,14 +404,23 @@ class ChartDialog(FramelessDialogBase):
         if os.path.exists(self._chart_html_path):
             webbrowser.open(QUrl.fromLocalFile(self._chart_html_path).toString())
 
-    def reject(self):
-        self.close()
-
-    def closeEvent(self, event):
+    def _cleanup_temp_html(self):
+        try:
+            if hasattr(self, "web") and self.web is not None:
+                self.web.setUrl(QUrl("about:blank"))
+        except RuntimeError:
+            pass
         try:
             if os.path.exists(self._chart_html_path):
                 os.remove(self._chart_html_path)
         except OSError:
             pass
+
+    def done(self, result):
+        self._cleanup_temp_html()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._cleanup_temp_html()
         super().closeEvent(event)
 

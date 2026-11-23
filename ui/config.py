@@ -105,6 +105,34 @@ def save_gemini_api_key(key: str) -> bool:
     return save_app_data(data)
 
 
+def load_login_prefs() -> dict:
+    """Loads non-sensitive login UX preferences (remember last username only; never passwords)."""
+    path = os.path.join(APP_DATA_DIR, "login_prefs.json")
+    default_prefs = {"remember_me": True, "last_username": ""}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {
+                    "remember_me": bool(data.get("remember_me", True)),
+                    "last_username": str(data.get("last_username", "") or "").strip(),
+                }
+        except Exception as e:
+            _LOGGER.error(f"Error loading login_prefs.json: {e}")
+    return default_prefs
+
+
+def save_login_prefs(remember_me: bool, last_username: str = "") -> bool:
+    """Atomically persists remember-last-username preference in app_data/login_prefs.json."""
+    path = os.path.join(APP_DATA_DIR, "login_prefs.json")
+    payload = {
+        "remember_me": bool(remember_me),
+        "last_username": (last_username or "").strip() if remember_me else "",
+    }
+    return atomic_write_json(path, payload, indent=2)
+
+
 ASSET_TYPES = [
     "Dolar",
     "Euro",
@@ -125,7 +153,16 @@ MARKET_TICKER_MAP = {
     "Sterlin": "GBPTRY=X",
     "İsviçre Frangı": "CHFTRY=X",
     "Gram Altın": "GC=F",
+    "Çeyrek Altın": "GC=F",
+    "Yarım Altın": "GC=F",
+    "Tam Altın": "GC=F",
+    "Cumhuriyet Altını": "GC=F",
+    "Ata Altın": "GC=F",
+    "Reşat Altın": "GC=F",
+    "Gremse Altın": "GC=F",
+    "22 Ayar Bilezik (Gr)": "GC=F",
     "Gram Gümüş": "SI=F",
+    "Ons Gümüş (TL)": "SI=F",
 }
 
 USD_DENOMINATED_SYMBOLS = {"GC=F", "SI=F"}

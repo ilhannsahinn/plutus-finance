@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
 )
 
 from ui.config import APP_DATA_DIR
+from ui.portfolio_widgets import PlutusCrestWidget, VectorIconBadge, VectorIconButton
 from ui.theme import (
     ACCENT_CYAN,
     BG_CANVAS,
@@ -129,38 +130,76 @@ class FramelessDialogBase(QDialog):
 
 
 class PlutusMessageDialog(FramelessDialogBase):
-    """Rule 11 compliant frameless replacement for QMessageBox.information / warning / critical."""
+    """Rule 11 compliant Bento glass replacement for QMessageBox.information / warning / critical."""
 
-    _ACCENTS = {
-        "info": ("ℹ️", "#38BDF8"),
-        "success": ("✅", "#10B981"),
-        "warning": ("⚠️", "#FBBF24"),
-        "error": ("❌", "#EF4444"),
+    _LEVEL_SPEC = {
+        "info": ("info", "#38BDF8", "rgba(56, 189, 248, 0.14)", "rgba(56, 189, 248, 0.34)"),
+        "success": ("check", "#10B981", "rgba(16, 185, 129, 0.14)", "rgba(16, 185, 129, 0.34)"),
+        "warning": ("warning", "#FBBF24", "rgba(251, 191, 36, 0.14)", "rgba(251, 191, 36, 0.34)"),
+        "error": ("warning", "#EF4444", "rgba(239, 68, 68, 0.14)", "rgba(239, 68, 68, 0.34)"),
     }
 
     def __init__(self, title: str, message: str, level: str = "info", parent=None):
-        super().__init__(parent=parent, width=440, height=210, fixed=False)
-        self.setMinimumWidth(420)
-        icon, accent = self._ACCENTS.get(level, self._ACCENTS["info"])
-        self.body_layout.addLayout(self._build_header(f"{icon}  {title}", accent=accent))
+        super().__init__(parent=parent, width=452, height=196, fixed=False)
+        self.setMinimumWidth(430)
+        icon_name, accent, bg_c, bd_c = self._LEVEL_SPEC.get(level, self._LEVEL_SPEC["info"])
+        self.shell.setStyleSheet(
+            "QFrame#DialogShell { "
+            "background-color: #121722; "
+            "border: 1px solid rgba(255, 255, 255, 0.11); "
+            f"border-top: 2px solid {accent}; "
+            "border-radius: 14px; }"
+        )
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(0)
 
+        top_w = QWidget(self.shell)
+        top_w.setStyleSheet("background: transparent;")
+        top_lay = QHBoxLayout(top_w)
+        top_lay.setContentsMargins(22, 20, 22, 18)
+        top_lay.setSpacing(15)
+
+        top_lay.addWidget(
+            VectorIconBadge(icon_name, size=42, icon_color=accent, bg_color=bg_c, border_color=bd_c, radius=12, parent=top_w),
+            0,
+            Qt.AlignTop,
+        )
+
+        txt_col = QVBoxLayout()
+        txt_col.setSpacing(6)
+        lbl_title = QLabel(title)
+        lbl_title.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; background: transparent; border: none;"
+        )
         lbl_msg = QLabel(message)
         lbl_msg.setWordWrap(True)
         lbl_msg.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 13px; background: transparent; border: none; padding: 4px 0;"
+            f"color: {TEXT_SECONDARY}; font-size: 12.5px; line-height: 1.4; background: transparent; border: none;"
         )
-        self.body_layout.addWidget(lbl_msg, 1)
+        txt_col.addWidget(lbl_title)
+        txt_col.addWidget(lbl_msg)
+        top_lay.addLayout(txt_col, 1)
+        self.body_layout.addWidget(top_w, 1)
 
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_ok = QPushButton("TAMAM")
+        footer = QFrame(self.shell)
+        footer.setFixedHeight(56)
+        footer.setStyleSheet(
+            "QFrame { background: #0D1119; border: none; border-top: 1px solid rgba(255, 255, 255, 0.07); "
+            "border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }"
+        )
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(20, 0, 20, 0)
+        f_lay.addStretch()
+
+        btn_ok = QPushButton("Tamam")
         btn_ok.setCursor(Qt.PointingHandCursor)
-        btn_ok.setFixedHeight(36)
-        btn_ok.setMinimumWidth(110)
+        btn_ok.setFocusPolicy(Qt.NoFocus)
+        btn_ok.setFixedHeight(34)
+        btn_ok.setMinimumWidth(104)
         btn_ok.setStyleSheet(PRIMARY_BTN_QSS)
         btn_ok.clicked.connect(self.accept)
-        btn_row.addWidget(btn_ok)
-        self.body_layout.addLayout(btn_row)
+        f_lay.addWidget(btn_ok)
+        self.body_layout.addWidget(footer)
         self.adjustSize()
         self.center_on_parent()
 
@@ -171,49 +210,100 @@ class PlutusMessageDialog(FramelessDialogBase):
 
 
 class PlutusConfirmDialog(FramelessDialogBase):
-    """Rule 11 compliant frameless replacement for QMessageBox.question."""
+    """Rule 11 compliant Bento glass replacement for QMessageBox.question (zero emojis)."""
 
     def __init__(
         self,
         title: str,
         message: str,
-        confirm_text: str = "EVET",
-        cancel_text: str = "İPTAL",
+        confirm_text: str = "Onayla",
+        cancel_text: str = "İptal",
         danger: bool = False,
         parent=None,
     ):
-        super().__init__(parent=parent, width=440, height=210, fixed=False)
-        self.setMinimumWidth(420)
+        super().__init__(parent=parent, width=452, height=198, fixed=False)
+        self.setMinimumWidth(430)
         accent = "#EF4444" if danger else "#38BDF8"
-        icon = "🗑️" if danger else "❓"
-        self.body_layout.addLayout(self._build_header(f"{icon}  {title}", accent=accent))
+        bg_c = "rgba(239, 68, 68, 0.14)" if danger else "rgba(56, 189, 248, 0.14)"
+        bd_c = "rgba(239, 68, 68, 0.34)" if danger else "rgba(56, 189, 248, 0.34)"
+        icon_name = "trash" if danger else "info"
 
+        self.shell.setStyleSheet(
+            "QFrame#DialogShell { "
+            "background-color: #121722; "
+            "border: 1px solid rgba(255, 255, 255, 0.11); "
+            f"border-top: 2px solid {accent}; "
+            "border-radius: 14px; }"
+        )
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(0)
+
+        top_w = QWidget(self.shell)
+        top_w.setStyleSheet("background: transparent;")
+        top_lay = QHBoxLayout(top_w)
+        top_lay.setContentsMargins(22, 20, 22, 18)
+        top_lay.setSpacing(15)
+
+        top_lay.addWidget(
+            VectorIconBadge(icon_name, size=42, icon_color=accent, bg_color=bg_c, border_color=bd_c, radius=12, parent=top_w),
+            0,
+            Qt.AlignTop,
+        )
+
+        txt_col = QVBoxLayout()
+        txt_col.setSpacing(6)
+        lbl_title = QLabel(title)
+        lbl_title.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; background: transparent; border: none;"
+        )
         lbl_msg = QLabel(message)
         lbl_msg.setWordWrap(True)
         lbl_msg.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 13px; background: transparent; border: none; padding: 4px 0;"
+            f"color: {TEXT_SECONDARY}; font-size: 12.5px; line-height: 1.4; background: transparent; border: none;"
         )
-        self.body_layout.addWidget(lbl_msg, 1)
+        txt_col.addWidget(lbl_title)
+        txt_col.addWidget(lbl_msg)
+        top_lay.addLayout(txt_col, 1)
+        self.body_layout.addWidget(top_w, 1)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
-        btn_row.addStretch()
+        footer = QFrame(self.shell)
+        footer.setFixedHeight(56)
+        footer.setStyleSheet(
+            "QFrame { background: #0D1119; border: none; border-top: 1px solid rgba(255, 255, 255, 0.07); "
+            "border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }"
+        )
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(20, 0, 20, 0)
+        f_lay.setSpacing(8)
+
+        esc_hint = QLabel("ESC  İptal")
+        esc_hint.setFixedHeight(24)
+        esc_hint.setAlignment(Qt.AlignCenter)
+        esc_hint.setStyleSheet(
+            f"color: #64748B; font-size: 10px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.09); "
+            "border-radius: 5px; padding: 0 8px;"
+        )
+        f_lay.addWidget(esc_hint, 0, Qt.AlignVCenter)
+        f_lay.addStretch()
 
         btn_no = QPushButton(cancel_text)
         btn_no.setCursor(Qt.PointingHandCursor)
-        btn_no.setFixedHeight(36)
+        btn_no.setFocusPolicy(Qt.NoFocus)
+        btn_no.setFixedHeight(34)
         btn_no.setStyleSheet(GHOST_BTN_QSS)
         btn_no.clicked.connect(self.reject)
 
         btn_yes = QPushButton(confirm_text)
         btn_yes.setCursor(Qt.PointingHandCursor)
-        btn_yes.setFixedHeight(36)
+        btn_yes.setFocusPolicy(Qt.NoFocus)
+        btn_yes.setFixedHeight(34)
         btn_yes.setStyleSheet(DANGER_BTN_QSS if danger else PRIMARY_BTN_QSS)
         btn_yes.clicked.connect(self.accept)
 
-        btn_row.addWidget(btn_no)
-        btn_row.addWidget(btn_yes)
-        self.body_layout.addLayout(btn_row)
+        f_lay.addWidget(btn_no)
+        f_lay.addWidget(btn_yes)
+        self.body_layout.addWidget(footer)
         self.adjustSize()
         self.center_on_parent()
 
@@ -232,7 +322,7 @@ class PlutusConfirmDialog(FramelessDialogBase):
 
 
 class PlutusInputDialog(FramelessDialogBase):
-    """Rule 11 compliant frameless replacement for QInputDialog with optional Password masking."""
+    """Rule 11 compliant Bento glass replacement for QInputDialog with vector password visibility toggle."""
 
     def __init__(
         self,
@@ -243,14 +333,49 @@ class PlutusInputDialog(FramelessDialogBase):
         placeholder: str = "",
         parent=None,
     ):
-        super().__init__(parent=parent, width=460, height=230, fixed=False)
-        self.setMinimumWidth(440)
-        self.body_layout.addLayout(self._build_header(f"🔑  {title}" if password else title))
+        super().__init__(parent=parent, width=480, height=230, fixed=False)
+        self.setMinimumWidth(450)
+        self.shell.setStyleSheet(
+            "QFrame#DialogShell { "
+            "background-color: #121722; "
+            "border: 1px solid rgba(255, 255, 255, 0.11); "
+            f"border-top: 2px solid {ACCENT_CYAN}; "
+            "border-radius: 14px; }"
+        )
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(0)
+
+        top_w = QWidget(self.shell)
+        top_w.setStyleSheet("background: transparent;")
+        top_lay = QVBoxLayout(top_w)
+        top_lay.setContentsMargins(22, 18, 22, 18)
+        top_lay.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(12)
+        hdr.addWidget(
+            VectorIconBadge(
+                "key" if password else "edit",
+                size=36,
+                icon_color=ACCENT_CYAN,
+                bg_color="rgba(56, 189, 248, 0.14)",
+                border_color="rgba(56, 189, 248, 0.34)",
+                radius=10,
+                parent=top_w,
+            )
+        )
+        lbl_t = QLabel(title)
+        lbl_t.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; background: transparent; border: none;"
+        )
+        hdr.addWidget(lbl_t)
+        hdr.addStretch()
+        top_lay.addLayout(hdr)
 
         lbl = QLabel(prompt)
         lbl.setWordWrap(True)
-        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600; background: transparent; border: none;")
-        self.body_layout.addWidget(lbl)
+        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent; border: none;")
+        top_lay.addWidget(lbl)
 
         input_row = QHBoxLayout()
         input_row.setSpacing(6)
@@ -264,43 +389,55 @@ class PlutusInputDialog(FramelessDialogBase):
         input_row.addWidget(self.inp, 1)
 
         if password:
-            btn_eye = QPushButton("👁")
-            btn_eye.setCheckable(True)
-            btn_eye.setFixedSize(38, 38)
-            btn_eye.setCursor(Qt.PointingHandCursor)
-            btn_eye.setStyleSheet(
-                f"QPushButton {{ background: {BG_CANVAS}; color: {TEXT_SECONDARY}; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; }} "
-                f"QPushButton:hover {{ color: {TEXT_PRIMARY}; border-color: {ACCENT_CYAN}; }}"
+            btn_eye = VectorIconButton(
+                "eye",
+                "Göster / Gizle",
+                36,
+                "#94A3B8",
+                ACCENT_CYAN,
+                "rgba(56, 189, 248, 0.14)",
+                parent=top_w,
             )
+            btn_eye.setCheckable(True)
             btn_eye.toggled.connect(
                 lambda checked: (
                     self.inp.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password),
-                    btn_eye.setText("🙈" if checked else "👁"),
+                    btn_eye.set_icon_name("eye_off" if checked else "eye"),
                 )
             )
             input_row.addWidget(btn_eye)
 
-        self.body_layout.addLayout(input_row)
+        top_lay.addLayout(input_row)
+        self.body_layout.addWidget(top_w, 1)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
-        btn_row.addStretch()
+        footer = QFrame(self.shell)
+        footer.setFixedHeight(56)
+        footer.setStyleSheet(
+            "QFrame { background: #0D1119; border: none; border-top: 1px solid rgba(255, 255, 255, 0.07); "
+            "border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }"
+        )
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(20, 0, 20, 0)
+        f_lay.setSpacing(8)
+        f_lay.addStretch()
 
         btn_cancel = QPushButton("İptal")
         btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setFixedHeight(36)
+        btn_cancel.setFocusPolicy(Qt.NoFocus)
+        btn_cancel.setFixedHeight(34)
         btn_cancel.setStyleSheet(GHOST_BTN_QSS)
         btn_cancel.clicked.connect(self.reject)
 
-        btn_ok = QPushButton("KAYDET")
+        btn_ok = QPushButton("Kaydet")
         btn_ok.setCursor(Qt.PointingHandCursor)
-        btn_ok.setFixedHeight(36)
+        btn_ok.setFocusPolicy(Qt.NoFocus)
+        btn_ok.setFixedHeight(34)
         btn_ok.setStyleSheet(PRIMARY_BTN_QSS)
         btn_ok.clicked.connect(self.accept)
 
-        btn_row.addWidget(btn_cancel)
-        btn_row.addWidget(btn_ok)
-        self.body_layout.addLayout(btn_row)
+        f_lay.addWidget(btn_cancel)
+        f_lay.addWidget(btn_ok)
+        self.body_layout.addWidget(footer)
         self.adjustSize()
         self.center_on_parent()
         self.inp.setFocus()
@@ -406,83 +543,80 @@ class ChatLineEdit(QLineEdit):
 
 class CustomTitleBar(QWidget):
     """
-    Frameless institutional title bar with Ctrl+K Command Palette pill.
-    Fixes parent() shadowing bug and cleanly restores maximized window before dragging.
+    Minimal frameless institutional title bar with geometric Plutus crest and window controls.
+    Cleanly restores maximized window anchored under cursor before dragging.
     """
     command_palette_requested = pyqtSignal()
     close_requested = pyqtSignal()
 
-    def __init__(self, target_window: QWidget):
+    def __init__(self, target_window: QWidget, show_cmd_pill: bool = False, show_brand: bool = True):
         super().__init__(target_window)
         self._window = target_window
         self._start_pos = None
-        self.setFixedHeight(40)
-        self.setStyleSheet("background: #0B0E14; border-bottom: 1px solid rgba(255, 255, 255, 0.08);")
+        self.setFixedHeight(32 if not show_brand else 36)
+        self.setStyleSheet("background: #0B0E14; border-bottom: 1px solid rgba(255, 255, 255, 0.05);")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 0, 8, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
-        self.lbl_icon = QLabel("👑")
-        self.lbl_icon.setFixedSize(24, 24)
-        self.lbl_icon.setAlignment(Qt.AlignCenter)
-        self.lbl_icon.setStyleSheet(
-            "font-size: 15px; background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, "
-            "stop:0 rgba(251,191,36,0.35), stop:1 transparent); border-radius: 12px; color: #FFFFFF; border: none;"
-        )
-
-        self.lbl_title = QLabel("PLUTUS")
-        self.lbl_title.setStyleSheet(
-            "color: #F8FAFC; font-size: 13px; font-weight: 800; letter-spacing: 2.5px; "
-            "background: transparent; border: none;"
-        )
-
-        layout.addWidget(self.lbl_icon)
-        layout.addWidget(self.lbl_title)
+        if show_brand:
+            self.crest = PlutusCrestWidget(size=20, parent=self)
+            self.lbl_title = QLabel("PLUTUS")
+            self.lbl_title.setStyleSheet(
+                "color: #CBD5E1; font-size: 11px; font-weight: 800; letter-spacing: 2.8px; "
+                "background: transparent; border: none;"
+            )
+            layout.addWidget(self.crest)
+            layout.addWidget(self.lbl_title)
         layout.addStretch()
 
-        self.btn_cmd_palette = QPushButton("🔍  Hisse Ara veya Komut Çalıştır...    Ctrl+K")
-        self.btn_cmd_palette.setCursor(Qt.PointingHandCursor)
-        self.btn_cmd_palette.setFixedSize(330, 28)
-        self.btn_cmd_palette.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: {BG_SURFACE};
-                color: {TEXT_SECONDARY};
-                border: 1px solid rgba(255, 255, 255, 0.09);
-                border-radius: 7px;
-                font-size: 11px;
-                font-weight: 600;
-                padding: 0 12px;
-            }}
-            QPushButton:hover {{
-                background-color: {BG_ELEVATED};
-                color: {TEXT_PRIMARY};
-                border: 1px solid rgba(56, 189, 248, 0.45);
-            }}
-            """
-        )
-        self.btn_cmd_palette.clicked.connect(self.command_palette_requested)
-        layout.addWidget(self.btn_cmd_palette)
-        layout.addStretch()
+        if show_cmd_pill:
+            self.btn_cmd_palette = QPushButton("Ara veya Komut Çalıştır...    Ctrl+K")
+            self.btn_cmd_palette.setCursor(Qt.PointingHandCursor)
+            self.btn_cmd_palette.setFixedSize(300, 24)
+            self.btn_cmd_palette.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background-color: {BG_SURFACE};
+                    color: {TEXT_SECONDARY};
+                    border: 1px solid rgba(255, 255, 255, 0.08);
+                    border-radius: 6px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    padding: 0 12px;
+                }}
+                QPushButton:hover {{
+                    background-color: {BG_ELEVATED};
+                    color: {TEXT_PRIMARY};
+                    border: 1px solid rgba(56, 189, 248, 0.45);
+                }}
+                """
+            )
+            self.btn_cmd_palette.clicked.connect(self.command_palette_requested)
+            layout.addWidget(self.btn_cmd_palette)
+            layout.addStretch()
 
         btn_style = (
-            "QPushButton { background: transparent; border: none; font-size: 15px; color: #94A3B8; "
-            "width: 34px; height: 32px; border-radius: 6px; } "
+            "QPushButton { background: transparent; border: none; font-size: 13px; color: #64748B; "
+            "width: 32px; height: 28px; border-radius: 6px; } "
             "QPushButton:hover { background: #18202C; color: #F8FAFC; }"
         )
         self.btn_min = QPushButton("−")
         self.btn_min.setCursor(Qt.PointingHandCursor)
+        self.btn_min.setFocusPolicy(Qt.NoFocus)
         self.btn_min.setStyleSheet(btn_style)
         self.btn_min.clicked.connect(self._window.showMinimized)
 
-        self.btn_max = QPushButton("⛶")
+        self.btn_max = QPushButton("□")
         self.btn_max.setCursor(Qt.PointingHandCursor)
+        self.btn_max.setFocusPolicy(Qt.NoFocus)
         self.btn_max.setStyleSheet(btn_style)
         self.btn_max.clicked.connect(self._toggle_max)
 
         self.btn_close = QPushButton("✕")
         self.btn_close.setCursor(Qt.PointingHandCursor)
+        self.btn_close.setFocusPolicy(Qt.NoFocus)
         self.btn_close.setStyleSheet(btn_style + " QPushButton:hover { background: #EF4444; color: white; }")
         self.btn_close.clicked.connect(self.close_requested)
 
@@ -493,7 +627,7 @@ class CustomTitleBar(QWidget):
     def _toggle_max(self):
         if self._window.isMaximized():
             self._window.showNormal()
-            self.btn_max.setText("⛶")
+            self.btn_max.setText("□")
         else:
             self._window.showMaximized()
             self.btn_max.setText("❐")

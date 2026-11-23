@@ -5,13 +5,23 @@ Deep obsidian/slate surfaces (#0B0E14, #121721, #18202C), 1px hairline borders,
 top-edge luminance elevation (zero CPU-heavy QGraphicsDropShadowEffect), 6px sleek scrollbars,
 desaturated emerald (#10B981) / coral-crimson (#EF4444), and tabular monospace typography.
 """
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QListView
+from PyQt5.QtCore import QRectF, QSize, Qt
+from PyQt5.QtGui import QColor, QFont, QPainter, QPalette, QPen
+from PyQt5.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QListView,
+    QStyle,
+    QStyledItemDelegate,
+)
 
 BG_CANVAS = "#0B0E14"
+BG_SIDEBAR = "#0E131D"
 BG_SURFACE = "#121721"
 BG_ELEVATED = "#18202C"
+ROW_HOVER = "#171E2B"
 BORDER_HAIRLINE = "rgba(255, 255, 255, 0.08)"
+BORDER_DIVIDER = "rgba(255, 255, 255, 0.06)"
 BORDER_TOP_GLOW = "rgba(255, 255, 255, 0.14)"
 TEXT_PRIMARY = "#F8FAFC"
 TEXT_SECONDARY = "#94A3B8"
@@ -160,12 +170,8 @@ MAIN_WINDOW_QSS = f"""
     QComboBox QAbstractItemView {{
         background-color: {BG_SURFACE};
         color: {TEXT_PRIMARY};
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        selection-background-color: {ACCENT_BLUE};
-        selection-color: #FFFFFF;
+        border: 1px solid rgba(255, 255, 255, 0.14);
         outline: none;
-        border-radius: 8px;
-        padding: 4px;
     }}
     {SCROLLBAR_QSS}
 """
@@ -280,38 +286,108 @@ MENU_QSS = f"""
 """
 
 
+class _ComboItemDelegate(QStyledItemDelegate):
+    """
+    Fixed-height QPainter item delegate for QComboBox dropdowns.
+    Prevents Qt5 QStyleSheetStyle row-stride (17px) vs painted-height (42px) overlap corruption
+    when a QComboBox inherits font rules from MAIN_WINDOW_QSS.
+    """
+
+    def __init__(self, row_height: int = 34, parent=None):
+        super().__init__(parent)
+        self._row_height = int(row_height)
+
+    def sizeHint(self, option, index) -> QSize:
+        base = super().sizeHint(option, index)
+        return QSize(max(120, base.width() + 24), self._row_height)
+
+    def paint(self, painter: QPainter, option, index):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        rect = option.rect
+        # Always paint opaque obsidian base to eliminate Windows scroll/hover ghosting
+        painter.fillRect(rect, QColor(BG_SURFACE))
+
+        is_selected = bool(option.state & QStyle.State_Selected)
+        is_hovered = bool(option.state & QStyle.State_MouseOver)
+
+        pill = QRectF(rect.adjusted(5, 2, -5, -2))
+        if is_selected:
+            painter.setBrush(QColor(14, 165, 233, 48))
+            painter.setPen(QPen(QColor(56, 189, 248, 128), 1.0))
+            painter.drawRoundedRect(pill, 6.0, 6.0)
+        elif is_hovered:
+            painter.setBrush(QColor(BG_ELEVATED))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(pill, 6.0, 6.0)
+
+        text = str(index.data(Qt.DisplayRole) or "")
+        font = QFont("Segoe UI")
+        font.setPointSizeF(9.5)
+        font.setWeight(68 if is_selected else 55)
+        painter.setFont(font)
+        painter.setPen(QColor(ACCENT_CYAN if is_selected else TEXT_PRIMARY))
+
+        text_rect = rect.adjusted(14, 0, -12, 0)
+        elided = painter.fontMetrics().elidedText(text, Qt.ElideRight, max(20, text_rect.width()))
+        painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+        painter.restore()
+
+
+class _ObsidianComboView(QListView):
+    """
+    Smooth pixel-scrolling QListView that forces full clean viewport repaints on scroll/hover
+    to prevent Windows QAbstractScrollArea bitblt tearing or erased rows.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setUniformItemSizes(True)
+        self.setSpacing(0)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setMouseTracking(True)
+
+        vp = self.viewport()
+        vp.setAutoFillBackground(True)
+        pal = vp.palette()
+        pal.setColor(QPalette.Base, QColor(BG_SURFACE))
+        pal.setColor(QPalette.Window, QColor(BG_SURFACE))
+        vp.setPalette(pal)
+
+    def scrollContentsBy(self, dx: int, dy: int):
+        super().scrollContentsBy(dx, dy)
+        self.viewport().update()
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self.viewport().update()
+
+
 def apply_combo_view(combo):
-    """Applies obsidian plutus-ui-craft styling and frameless popup fix to QComboBox dropdowns."""
-    view = QListView()
+    """Applies obsidian plutus-ui-craft styling with guaranteed uniform row geometry & clean scrolling."""
+    view = _ObsidianComboView()
+    view.setItemDelegate(_ComboItemDelegate(row_height=34, parent=view))
     view.setStyleSheet(
         f"""
         QListView {{
             background-color: {BG_SURFACE};
             color: {TEXT_PRIMARY};
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            selection-background-color: {ACCENT_BLUE};
-            selection-color: #FFFFFF;
+            border: 1px solid rgba(255, 255, 255, 0.14);
             outline: none;
-            border-radius: 8px;
-            padding: 3px;
-        }}
-        QListView::item {{
-            min-height: 30px;
-            padding: 4px 12px;
-            border-radius: 6px;
-            margin: 2px;
-        }}
-        QListView::item:hover {{
-            background-color: {BG_ELEVATED};
+            padding: 4px 0px;
         }}
         {SCROLLBAR_QSS}
         """
     )
     combo.setView(view)
+    combo.setMaxVisibleItems(10)
     container = combo.view().parentWidget()
     if container:
         container.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-        container.setAttribute(Qt.WA_TranslucentBackground, True)
-        container.setStyleSheet("background-color: transparent;")
-    view.verticalScrollBar().valueChanged.connect(lambda _: view.viewport().update())
+        container.setAttribute(Qt.WA_TranslucentBackground, False)
+        container.setStyleSheet(f"background-color: {BG_SURFACE}; border: none;")
+
 

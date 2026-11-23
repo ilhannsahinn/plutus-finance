@@ -81,6 +81,9 @@ class FinanceEngine:
     def has_any_users(self) -> bool:
         return self.db.has_any_users()
 
+    def list_usernames(self, limit: int = 6) -> list:
+        return self.db.list_usernames(limit=limit)
+
     def get_user_creation_date(self, user_id: int):
         return self.db.get_user_creation_date(user_id)
 
@@ -130,10 +133,21 @@ class FinanceEngine:
 
     # ── AI & OCR Delegation ──
 
-    def get_ai_recommendation(self, ticker: str, api_key: str) -> str:
+    def get_ai_recommendation_bundle(self, ticker: str, api_key: str, progress_cb=None) -> dict:
+        """Fetches live ticker metrics + recent news and returns both the structured AI report and raw metrics."""
+        if callable(progress_cb):
+            progress_cb(1, "Piyasa ve teknik veriler (RSI / MA20) alınıyor...")
         data = self.market.fetch_single_ticker(ticker)
+        if callable(progress_cb):
+            progress_cb(2, "Güncel hisse haberleri taranıyor...")
         news = self.market.fetch_and_cache_news([ticker])
-        return self.ai.get_stock_recommendation(ticker, data, news, api_key)
+        if callable(progress_cb):
+            progress_cb(3, "Plutus AI raporu oluşturuluyor...")
+        report = self.ai.get_stock_recommendation(ticker, data, news, api_key)
+        return {"report": report, "metrics": data if isinstance(data, dict) else {}}
+
+    def get_ai_recommendation(self, ticker: str, api_key: str, progress_cb=None) -> str:
+        return self.get_ai_recommendation_bundle(ticker, api_key, progress_cb=progress_cb)["report"]
 
     def ask_ai_assistant(
         self,

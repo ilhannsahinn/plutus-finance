@@ -7,6 +7,12 @@ datas = [
 ]
 if os.path.exists(os.path.join('app_data', 'bist100_temettu.json')):
     datas.append((os.path.join('app_data', 'bist100_temettu.json'), 'app_data'))
+login_assets_dir = os.path.join('assets', 'login')
+if os.path.isdir(login_assets_dir):
+    for fname in sorted(os.listdir(login_assets_dir)):
+        fpath = os.path.join(login_assets_dir, fname)
+        if os.path.isfile(fpath) and fname.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
+            datas.append((fpath, os.path.join('assets', 'login')))
 
 # Bundle TLS root certs & plotly assets for single-file frozen HTTPS & charting
 datas += collect_data_files('certifi')

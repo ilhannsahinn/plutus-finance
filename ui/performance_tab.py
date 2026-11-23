@@ -1,68 +1,351 @@
 # -*- coding: utf-8 -*-
 """
-Layer 3 Portfolio Performance Tab (PerformanceTab).
-Encapsulates the 4 KPI summary cards (exact Decimal P/L) + Matplotlib daily portfolio chart.
+Layer 3 Portfolio Performance Tab (PerformanceTab) — Bento Pro Terminal Edition.
+Encapsulates the 3-column Bento KPI strip (exact Decimal net return + win-rate progress bar,
+daily change + historical peak, daily best/worst movers) and an interactive Matplotlib chart
+supporting Değer / Getiri (%) modes, period filters (1A / 3A / 1Y / TÜM), gapless date spacing
+(no 7-month dead horizontal flats), cost-basis reference line, Turkish month ticks, and hover tooltips.
 Consumes pre-fetched history rows from UpdateWorker — ZERO SQLite queries on the GUI thread (Rule 1 & 2).
 """
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
-import matplotlib.dates as mdates
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter
+import numpy as np
 import pandas as pd
 
-from PyQt5.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from core.paths import get_logger
 from core.portfolio_math import to_decimal
-from ui.theme import BG_CANVAS, BG_SURFACE, MONO_FONT
-from ui.widgets import StyledCard, SummaryCard
+from ui.portfolio_widgets import MiniProgressBar
+from ui.theme import (
+    ACCENT_CYAN,
+    ACCENT_EMERALD,
+    ACCENT_GOLD,
+    BG_CANVAS,
+    BG_ELEVATED,
+    BG_SURFACE,
+    MONO_FONT,
+    SANS_FONT,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+)
 
 _LOGGER = get_logger("plutus.ui.performance")
 
+_TR_MONTHS = {
+    1: "Oca", 2: "Şub", 3: "Mar", 4: "Nis", 5: "May", 6: "Haz",
+    7: "Tem", 8: "Ağu", 9: "Eyl", 10: "Eki", 11: "Kas", 12: "Ara",
+}
+
+
+def _fmt_tr_num(val: float, decimals: int = 2) -> str:
+    raw = f"{val:,.{decimals}f}"
+    return raw.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _fmt_tr_date(dt, include_year: bool = False) -> str:
+    m = _TR_MONTHS.get(dt.month, str(dt.month))
+    if include_year:
+        return f"{dt.day:02d} {m} {dt.year}"
+    return f"{dt.day:02d} {m}"
+
+
+def _fmt_compact_axis(val: float, unit_sym: str, base_currency: str) -> str:
+    if base_currency == "GOLD":
+        return f"{_fmt_tr_num(val, 1)} {unit_sym}"
+    abs_v = abs(val)
+    if abs_v >= 1_000_000:
+        return f"{_fmt_tr_num(val / 1_000_000, 2)}M"
+    if abs_v >= 10_000:
+        return f"{_fmt_tr_num(val / 1_000, 0)}B"
+    if abs_v >= 1_000:
+        return f"{_fmt_tr_num(val / 1_000, 1)}B"
+    return f"{_fmt_tr_num(val, 0)}"
+
 
 class PerformanceTab(QWidget):
-    """Performance analytics panel with KPI cards and interactive Matplotlib daily value chart."""
+    """Bento Pro Terminal performance analytics panel with interactive multi-mode chart."""
+
+    _BENTO_CARD_QSS = (
+        f"QFrame#PerfBento {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
+        "border: 1px solid rgba(255, 255, 255, 0.08); border-top: 1px solid rgba(255, 255, 255, 0.14); "
+        "border-radius: 13px; }}"
+    )
+    _SEG_WRAP_QSS = (
+        f"QFrame {{ background: {BG_CANVAS}; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 9px; }}"
+    )
+    _SEG_ACT_QSS = (
+        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+        "stop:0 rgba(56, 189, 248, 0.24), stop:1 rgba(139, 92, 246, 0.24)); "
+        "color: #F8FAFC; border: 1px solid rgba(139, 92, 246, 0.48); border-radius: 6px; "
+        f"padding: 0 11px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
+    )
+    _SEG_IDLE_QSS = (
+        "QPushButton { background: transparent; color: #64748B; border: none; border-radius: 6px; "
+        f"padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
+        f"QPushButton:hover {{ color: #E2E8F0; background: {BG_ELEVATED}; }}"
+    )
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._hist_cid = None
+        self._chart_mode = "value"   # "value" | "return"
+        self._period = "ALL"         # "1M" | "3M" | "1Y" | "ALL"
+        self._last_history_rows = []
+        self._last_divisor = 1.0
+        self._last_unit_sym = "TL"
+        self._last_base_currency = "TRY"
+        self._total_cost_tl = Decimal("0.00")
+        self._format_currency_fn = None
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
 
-        h_cards = QHBoxLayout()
-        h_cards.setSpacing(10)
+        # ── Top 3-Column Bento KPI Strip ──
+        kpi_grid = QGridLayout()
+        kpi_grid.setContentsMargins(0, 0, 0, 0)
+        kpi_grid.setSpacing(12)
+        kpi_grid.setColumnStretch(0, 13)
+        kpi_grid.setColumnStretch(1, 10)
+        kpi_grid.setColumnStretch(2, 10)
+
+        # Card 1: Hero Total Net Return + Win-Rate Progress Bar
+        self.hero_pl_card = QFrame()
+        self.hero_pl_card.setObjectName("PerfHeroCard")
+        self.hero_pl_card.setMinimumHeight(106)
+        self._set_hero_border_color(ACCENT_EMERALD)
+        c1 = QVBoxLayout(self.hero_pl_card)
+        c1.setContentsMargins(16, 13, 16, 13)
+        c1.setSpacing(6)
+
+        lbl_h1 = QLabel("TOPLAM NET GETİRİ")
+        lbl_h1.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        c1.addWidget(lbl_h1)
+
+        val_row = QHBoxLayout()
+        val_row.setSpacing(8)
         self.lbl_total_pl = QLabel("Yükleniyor...")
+        self.lbl_total_pl.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_total_pl_pct = QLabel("")
+        self.lbl_total_pl_pct.setVisible(False)
+        val_row.addWidget(self.lbl_total_pl)
+        val_row.addWidget(self.lbl_total_pl_pct, 0, Qt.AlignVCenter)
+        val_row.addStretch()
+        c1.addLayout(val_row)
+
+        win_row = QHBoxLayout()
+        win_row.setSpacing(10)
+        self.lbl_win_ratio = QLabel("Kârda 0/0")
+        self.lbl_win_ratio.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.win_bar = MiniProgressBar(0.0, fg_color=ACCENT_EMERALD, height=5, parent=self.hero_pl_card)
+        win_row.addWidget(self.lbl_win_ratio)
+        win_row.addWidget(self.win_bar, 1)
+        c1.addLayout(win_row)
+        kpi_grid.addWidget(self.hero_pl_card, 0, 0)
+
+        # Card 2: Daily Change + Historical Peak Value
+        card_daily = QFrame()
+        card_daily.setObjectName("PerfBento")
+        card_daily.setMinimumHeight(106)
+        card_daily.setStyleSheet(self._BENTO_CARD_QSS)
+        c2 = QVBoxLayout(card_daily)
+        c2.setContentsMargins(16, 13, 16, 13)
+        c2.setSpacing(6)
+
+        lbl_h2 = QLabel("GÜNLÜK DEĞİŞİM")
+        lbl_h2.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
         self.lbl_daily_pl = QLabel("Yükleniyor...")
-        self.lbl_best = QLabel("Yükleniyor...")
-        self.lbl_worst = QLabel("Yükleniyor...")
+        self.lbl_daily_pl.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 19px; font-weight: 800; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_peak = QLabel("Zirve: —")
+        self.lbl_peak.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 600; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        c2.addWidget(lbl_h2)
+        c2.addWidget(self.lbl_daily_pl)
+        c2.addWidget(self.lbl_peak)
+        kpi_grid.addWidget(card_daily, 0, 1)
 
-        h_cards.addWidget(SummaryCard("📈 TOPLAM KÂR / ZARAR", self.lbl_total_pl, "#38BDF8"))
-        h_cards.addWidget(SummaryCard("📊 GÜNLÜK KÂR / ZARAR", self.lbl_daily_pl, "#F59E0B"))
-        h_cards.addWidget(SummaryCard("🚀 EN ÇOK KAZANDIRAN", self.lbl_best, "#10B981"))
-        h_cards.addWidget(SummaryCard("📉 EN ÇOK KAYBETTİREN", self.lbl_worst, "#EF4444"))
-        layout.addLayout(h_cards)
+        # Card 3: Daily Leader / Laggard Movers
+        card_movers = QFrame()
+        card_movers.setObjectName("PerfBento")
+        card_movers.setMinimumHeight(106)
+        card_movers.setStyleSheet(self._BENTO_CARD_QSS)
+        c3 = QVBoxLayout(card_movers)
+        c3.setContentsMargins(16, 13, 16, 13)
+        c3.setSpacing(6)
 
-        self.hist_fig = Figure(figsize=(12, 5), facecolor=BG_CANVAS)
+        lbl_h3 = QLabel("GÜNÜN LİDER / DİP")
+        lbl_h3.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_best = QLabel("▲  —")
+        self.lbl_best.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_worst = QLabel("▼  —")
+        self.lbl_worst.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        c3.addWidget(lbl_h3)
+        c3.addWidget(self.lbl_best)
+        c3.addWidget(self.lbl_worst)
+        kpi_grid.addWidget(card_movers, 0, 2)
+
+        layout.addLayout(kpi_grid)
+
+        # ── Interactive Bento Chart Card ──
+        chart_card = QFrame()
+        chart_card.setObjectName("PerfBento")
+        chart_card.setStyleSheet(self._BENTO_CARD_QSS)
+        cc_lay = QVBoxLayout(chart_card)
+        cc_lay.setContentsMargins(16, 14, 16, 12)
+        cc_lay.setSpacing(10)
+
+        # Controls Row: Left Mode Segmented Toggle + Right Period Segmented Toggle
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(10)
+
+        mode_wrap = QFrame()
+        mode_wrap.setStyleSheet(self._SEG_WRAP_QSS)
+        mode_wrap.setFixedHeight(32)
+        mw_lay = QHBoxLayout(mode_wrap)
+        mw_lay.setContentsMargins(3, 3, 3, 3)
+        mw_lay.setSpacing(2)
+
+        self.btn_mode_val = QPushButton("Değer (TL)")
+        self.btn_mode_ret = QPushButton("Getiri (%)")
+        for btn, mode in ((self.btn_mode_val, "value"), (self.btn_mode_ret, "return")):
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setFixedHeight(24)
+            btn.clicked.connect(lambda _, m=mode: self._set_chart_mode(m))
+            mw_lay.addWidget(btn)
+        ctrl_row.addWidget(mode_wrap)
+
+        self.lbl_cost_pill = QLabel("")
+        self.lbl_cost_pill.setVisible(False)
+        self.lbl_cost_pill.setStyleSheet(
+            f"background: rgba(251, 191, 36, 0.12); color: {ACCENT_GOLD}; "
+            "border: 1px solid rgba(251, 191, 36, 0.34); border-radius: 7px; "
+            f"padding: 3px 10px; font-size: 11px; font-weight: 700; font-family: {MONO_FONT};"
+        )
+        ctrl_row.addWidget(self.lbl_cost_pill)
+        ctrl_row.addStretch()
+
+        period_wrap = QFrame()
+        period_wrap.setStyleSheet(self._SEG_WRAP_QSS)
+        period_wrap.setFixedHeight(32)
+        pw_lay = QHBoxLayout(period_wrap)
+        pw_lay.setContentsMargins(3, 3, 3, 3)
+        pw_lay.setSpacing(2)
+
+        self._period_btns = {}
+        for code, lbl_txt in (("1M", "1A"), ("3M", "3A"), ("1Y", "1Y"), ("ALL", "TÜM")):
+            b = QPushButton(lbl_txt)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setFixedHeight(24)
+            b.clicked.connect(lambda _, c=code: self._set_period(c))
+            pw_lay.addWidget(b)
+            self._period_btns[code] = b
+        ctrl_row.addWidget(period_wrap)
+        cc_lay.addLayout(ctrl_row)
+
+        self.hist_fig = Figure(figsize=(12, 4.8), facecolor="#111622")
         self.hist_canvas = FigureCanvas(self.hist_fig)
-        self.hist_canvas.setMinimumHeight(440)
-        layout.addWidget(StyledCard("PORTFÖY PERFORMANSI — GÜNLÜK DEĞİŞİM", self.hist_canvas), 1)
+        self.hist_canvas.setMinimumHeight(410)
+        self.hist_canvas.setStyleSheet("background: transparent; border: none;")
+        cc_lay.addWidget(self.hist_canvas, 1)
+
+        layout.addWidget(chart_card, 1)
+        self._sync_toggle_styles()
+
+    def _set_hero_border_color(self, accent_hex: str):
+        self.hero_pl_card.setStyleSheet(
+            "QFrame#PerfHeroCard { "
+            "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
+            "border: 1px solid rgba(255, 255, 255, 0.08); "
+            "border-top: 1px solid rgba(255, 255, 255, 0.15); "
+            f"border-left: 3px solid {accent_hex}; border-radius: 13px; }}"
+        )
+
+    def _sync_toggle_styles(self):
+        self.btn_mode_val.setStyleSheet(self._SEG_ACT_QSS if self._chart_mode == "value" else self._SEG_IDLE_QSS)
+        self.btn_mode_ret.setStyleSheet(self._SEG_ACT_QSS if self._chart_mode == "return" else self._SEG_IDLE_QSS)
+        for code, btn in self._period_btns.items():
+            btn.setStyleSheet(self._SEG_ACT_QSS if code == self._period else self._SEG_IDLE_QSS)
+
+    def _set_chart_mode(self, mode: str):
+        if mode == self._chart_mode:
+            return
+        self._chart_mode = mode
+        self._sync_toggle_styles()
+        self._redraw_cached()
+
+    def _set_period(self, code: str):
+        if code == self._period:
+            return
+        self._period = code
+        self._sync_toggle_styles()
+        self._redraw_cached()
+
+    def _redraw_cached(self):
+        self.update_history_chart(
+            self._last_history_rows,
+            self._last_divisor,
+            self._last_unit_sym,
+            self._last_base_currency,
+        )
 
     def update_kpis(self, details: list, format_currency_fn):
-        """Updates the 4 KPI summary cards using Decimal arithmetic."""
+        """Updates the 3 Bento KPI cards using exact Decimal arithmetic."""
+        self._format_currency_fn = format_currency_fn
         total_pl = Decimal("0.00")
+        total_cost = Decimal("0.00")
         daily_pl = Decimal("0.00")
+        winners = 0
+        total_count = 0
         best_stock = {"ticker": "-", "pct": None}
         worst_stock = {"ticker": "-", "pct": None}
 
         for item in details or []:
-            total_pl += to_decimal(item.get("profit_loss", 0), "0")
+            pl_d = to_decimal(item.get("profit_loss", 0), "0")
+            cost_d = to_decimal(item.get("cost", 0), "0")
             price_d = to_decimal(item.get("price", 0), "0")
             prev_d = to_decimal(item.get("previous_close", item.get("price", 0)), "0")
             lot_d = to_decimal(item.get("lot", 0), "0")
+
+            total_pl += pl_d
+            total_cost += cost_d * lot_d
             daily_pl += (price_d - prev_d) * lot_d
+            total_count += 1
+            if pl_d >= Decimal("0"):
+                winners += 1
 
             if prev_d > Decimal("0"):
                 pct = float(((price_d - prev_d) / prev_d) * Decimal("100"))
@@ -72,98 +355,217 @@ class PerformanceTab(QWidget):
                 if worst_stock["pct"] is None or pct < worst_stock["pct"]:
                     worst_stock = {"ticker": clean, "pct": pct}
 
-        def _set_money(lbl: QLabel, val_d: Decimal):
-            clr = "#10B981" if val_d >= Decimal("0") else "#EF4444"
-            lbl.setText(format_currency_fn(float(val_d), signed=True))
-            lbl.setStyleSheet(
-                f"color: {clr}; font-size: 16px; font-weight: 800; font-family: {MONO_FONT}; "
-                "background: transparent; border: none; margin-top: 2px;"
+        self._total_cost_tl = total_cost
+
+        # Hero Card 1: Total P/L + Return % Pill + Win-Rate Bar
+        pl_pos = total_pl >= Decimal("0")
+        pl_clr = ACCENT_EMERALD if pl_pos else "#EF4444"
+        self._set_hero_border_color(pl_clr)
+        self.lbl_total_pl.setText(format_currency_fn(float(total_pl), signed=True))
+        self.lbl_total_pl.setStyleSheet(
+            f"color: {pl_clr}; font-size: 20px; font-weight: 800; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+
+        if total_cost > Decimal("0"):
+            ret_pct = float(((total_pl / total_cost) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            sign = "+" if ret_pct >= 0 else "-"
+            bg_pill = "rgba(16, 185, 129, 0.16)" if ret_pct >= 0 else "rgba(239, 68, 68, 0.16)"
+            self.lbl_total_pl_pct.setText(f"{sign}%{_fmt_tr_num(abs(ret_pct), 2)}")
+            self.lbl_total_pl_pct.setStyleSheet(
+                f"color: {pl_clr}; background: {bg_pill}; border-radius: 999px; padding: 2px 9px; "
+                f"font-size: 11px; font-weight: 800; font-family: {MONO_FONT}; border: none;"
+            )
+            self.lbl_total_pl_pct.setVisible(True)
+        else:
+            self.lbl_total_pl_pct.setVisible(False)
+
+        self.lbl_win_ratio.setText(f"Kârda {winners}/{total_count}")
+        ratio = (winners / total_count) if total_count > 0 else 0.0
+        self.win_bar.set_ratio(ratio, fg_color=ACCENT_EMERALD if ratio >= 0.5 else "#F59E0B")
+
+        # Card 2: Daily P/L
+        d_clr = ACCENT_EMERALD if daily_pl >= Decimal("0") else "#EF4444"
+        self.lbl_daily_pl.setText(format_currency_fn(float(daily_pl), signed=True))
+        self.lbl_daily_pl.setStyleSheet(
+            f"color: {d_clr}; font-size: 19px; font-weight: 800; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+
+        # Card 3: Best / Worst Daily Movers
+        def _fmt_mover(prefix: str, item_d: dict, icon_clr: str) -> str:
+            if item_d["pct"] is None:
+                return f"<span style='color:{TEXT_MUTED};'>{prefix}  —</span>"
+            p = item_d["pct"]
+            p_clr = ACCENT_EMERALD if p >= 0 else "#EF4444"
+            p_sign = "+" if p >= 0 else "-"
+            return (
+                f"<span style='color:{icon_clr};'>{prefix}</span>&nbsp;&nbsp;"
+                f"<span style='color:{TEXT_PRIMARY}; font-weight:800;'>{item_d['ticker']}</span>&nbsp;&nbsp;"
+                f"<span style='color:{p_clr}; font-weight:700;'>{p_sign}%{_fmt_tr_num(abs(p), 2)}</span>"
             )
 
-        def _set_pct(lbl: QLabel, ticker: str, pct_val: float):
-            clr = "#10B981" if pct_val >= 0 else "#EF4444"
-            sign = "+" if pct_val >= 0 else ""
-            lbl.setText(f"{ticker} ({sign}{pct_val:.2f}%)")
-            lbl.setStyleSheet(
-                f"color: {clr}; font-size: 16px; font-weight: 800; font-family: {MONO_FONT}; "
-                "background: transparent; border: none; margin-top: 2px;"
-            )
-
-        _set_money(self.lbl_total_pl, total_pl)
-        _set_money(self.lbl_daily_pl, daily_pl)
-
-        if best_stock["pct"] is not None:
-            _set_pct(self.lbl_best, best_stock["ticker"], best_stock["pct"])
-        else:
-            self.lbl_best.setText("-")
-
-        if worst_stock["pct"] is not None:
-            _set_pct(self.lbl_worst, worst_stock["ticker"], worst_stock["pct"])
-        else:
-            self.lbl_worst.setText("-")
+        self.lbl_best.setText(_fmt_mover("▲", best_stock, ACCENT_EMERALD))
+        self.lbl_worst.setText(_fmt_mover("▼", worst_stock, "#EF4444"))
 
     def update_history_chart(self, history_rows: list, divisor: float, unit_sym: str, base_currency: str):
-        """Renders pre-fetched daily portfolio history rows in the active base currency."""
+        """Renders pre-fetched daily portfolio history rows in the active mode, period, and currency."""
+        self._last_history_rows = list(history_rows or [])
+        self._last_divisor = float(divisor or 1.0)
+        self._last_unit_sym = unit_sym or "TL"
+        self._last_base_currency = base_currency or "TRY"
+        self.btn_mode_val.setText(f"Değer ({self._last_unit_sym})")
+
         try:
             self.hist_fig.clear()
-            self.hist_fig.patch.set_facecolor(BG_CANVAS)
+            bg_plot = "#111622"
+            self.hist_fig.patch.set_facecolor(bg_plot)
 
-            if not history_rows:
-                ax = self.hist_fig.add_subplot(111, facecolor=BG_CANVAS)
+            if not self._last_history_rows:
+                ax = self.hist_fig.add_subplot(111, facecolor=bg_plot)
                 ax.text(
                     0.5, 0.5,
-                    "Grafik için yeterli veri yok.\n(Portföyünüz güncellendikçe dolacaktır)",
-                    color="#94A3B8", ha="center", va="center", transform=ax.transAxes,
+                    "Grafik için yeterli geçmiş veri yok.\nPortföyünüz güncellendikçe performans eğrisi oluşacaktır.",
+                    color="#64748B", ha="center", va="center", fontsize=11, transform=ax.transAxes,
                 )
                 ax.axis("off")
+                self.lbl_peak.setText("Zirve: —")
+                self.lbl_cost_pill.setVisible(False)
                 self.hist_canvas.draw_idle()
                 return
 
-            df = pd.DataFrame(history_rows)
-            if divisor and divisor > 0:
-                df["total_value"] = df["total_value"] / divisor
+            df = pd.DataFrame(self._last_history_rows)
+            df["dt"] = pd.to_datetime(df["date"], errors="coerce")
+            df = df.dropna(subset=["dt"]).sort_values("dt").reset_index(drop=True)
+            if df.empty:
+                return
 
-            df["prev"] = df["total_value"].shift(1)
-            df["change_pct"] = ((df["total_value"] - df["prev"]) / df["prev"].replace(0, float("nan")) * 100).fillna(0)
-            up_colors = ["#10B981" if v >= 0 else "#EF4444" for v in df["change_pct"]]
+            div = self._last_divisor if self._last_divisor > 0 else 1.0
+            df["val"] = df["total_value"].astype(float) / div
 
-            ax1 = self.hist_fig.add_subplot(111, facecolor=BG_SURFACE)
-            dates = pd.to_datetime(df["date"])
-            vals = df["total_value"].values
+            # Update Peak KPI from full history
+            peak_val = float(df["val"].max())
+            fmt_dec = 2 if self._last_base_currency == "GOLD" else 0
+            self.lbl_peak.setText(f"Zirve: {_fmt_tr_num(peak_val, fmt_dec)} {self._last_unit_sym}")
 
-            ax1.plot(
-                dates, vals, color="#0EA5E9", linewidth=2.4, marker="o",
-                markersize=6, markerfacecolor=BG_CANVAS, markeredgecolor="#38BDF8",
-                markeredgewidth=1.6, zorder=3,
+            # Apply period window filter
+            max_dt = df["dt"].iloc[-1]
+            if self._period == "1M":
+                win_df = df[df["dt"] >= max_dt - pd.Timedelta(days=31)]
+            elif self._period == "3M":
+                win_df = df[df["dt"] >= max_dt - pd.Timedelta(days=92)]
+            elif self._period == "1Y":
+                win_df = df[df["dt"] >= max_dt - pd.Timedelta(days=366)]
+            else:
+                win_df = df
+
+            if len(win_df) < 2:
+                win_df = df
+            win_df = win_df.reset_index(drop=True)
+
+            dates = win_df["dt"].tolist()
+            raw_vals = win_df["val"].values.astype(float)
+            prev_vals = pd.Series(raw_vals).shift(1)
+            daily_pcts = ((pd.Series(raw_vals) - prev_vals) / prev_vals.replace(0, float("nan")) * 100.0).fillna(0.0).values
+
+            if self._chart_mode == "return":
+                base_v = raw_vals[0] if raw_vals[0] > 0 else 1.0
+                y_vals = ((raw_vals - base_v) / base_v) * 100.0
+            else:
+                y_vals = raw_vals
+
+            # Use gapless integer X coordinates so missing calendar months never create flat dead stretches
+            x_idx = np.arange(len(y_vals), dtype=float)
+            ax = self.hist_fig.add_subplot(111, facecolor=bg_plot)
+
+            is_up = (y_vals[-1] >= y_vals[0]) if len(y_vals) >= 2 else True
+            line_clr = ACCENT_EMERALD if is_up else "#EF4444"
+            fill_top_clr = "#10B981" if is_up else "#EF4444"
+
+            y_min_data = float(np.min(y_vals))
+            y_max_data = float(np.max(y_vals))
+
+            # Cost basis horizontal reference line (only in Value mode when valid)
+            cost_in_unit = float(self._total_cost_tl) / div if self._total_cost_tl > Decimal("0") else 0.0
+            show_cost_ref = self._chart_mode == "value" and cost_in_unit > 0.0
+            if show_cost_ref:
+                self.lbl_cost_pill.setText(f"Maliyet: {_fmt_tr_num(cost_in_unit, fmt_dec)} {self._last_unit_sym}")
+                self.lbl_cost_pill.setVisible(True)
+                y_min_data = min(y_min_data, cost_in_unit)
+                y_max_data = max(y_max_data, cost_in_unit)
+            else:
+                self.lbl_cost_pill.setVisible(False)
+
+            span_y = max(1e-6, y_max_data - y_min_data)
+            pad_bot = span_y * 0.14
+            pad_top = span_y * 0.16
+            y_floor = y_min_data - pad_bot
+            y_ceil = y_max_data + pad_top
+            ax.set_ylim(y_floor, y_ceil)
+
+            # Soft multi-layer gradient area fill
+            for frac, alpha in ((1.0, 0.07), (0.68, 0.09), (0.36, 0.10)):
+                band_base = y_floor + (y_vals - y_floor) * (1.0 - frac)
+                ax.fill_between(x_idx, band_base, y_vals, color=fill_top_clr, alpha=alpha, linewidth=0, zorder=2)
+
+            # Main smooth stroke + glowing latest-point dot
+            ax.plot(x_idx, y_vals, color=line_clr, linewidth=2.3, solid_capstyle="round", zorder=4)
+            ax.plot(
+                [x_idx[-1]], [y_vals[-1]], "o",
+                color=line_clr, markersize=7.5,
+                markeredgecolor=bg_plot, markeredgewidth=2.0, zorder=6,
             )
-            ax1.fill_between(dates, vals, alpha=0.14, color="#0EA5E9")
-            for d, v, c in zip(dates, vals, up_colors):
-                ax1.plot(d, v, "o", color=c, markersize=7, zorder=4)
 
-            fmt_dec = 2 if base_currency == "GOLD" else 0
-            ax1.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:,.{fmt_dec}f} {unit_sym}"))
-            ax1.tick_params(colors="#94A3B8", labelsize=9)
-            ax1.xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
-            ax1.xaxis.set_major_locator(mdates.DayLocator(interval=max(1, len(dates) // 10)))
-            for spine in ax1.spines.values():
-                spine.set_edgecolor("#18202C")
-            ax1.grid(axis="y", color="#18202C", linewidth=0.8)
-            self.hist_fig.autofmt_xdate(rotation=30)
+            if show_cost_ref:
+                ax.axhline(
+                    y=cost_in_unit, color=ACCENT_GOLD, linewidth=1.2,
+                    linestyle=(0, (5, 4)), alpha=0.68, zorder=3,
+                )
+            elif self._chart_mode == "return":
+                ax.axhline(y=0.0, color="#64748B", linewidth=1.0, linestyle="--", alpha=0.45, zorder=3)
 
-            annot = ax1.annotate(
+            # Clean sparse Turkish X ticks (max 6 ticks, zero rotation overlap!)
+            n_pts = len(dates)
+            if n_pts <= 6:
+                tick_idx = list(range(n_pts))
+            else:
+                tick_idx = sorted(set(int(round(v)) for v in np.linspace(0, n_pts - 1, 6)))
+            ax.set_xticks(tick_idx)
+            ax.set_xticklabels([_fmt_tr_date(dates[i]) for i in tick_idx], color="#64748B", fontsize=9)
+
+            if self._chart_mode == "return":
+                ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{'+' if y > 0 else ''}{_fmt_tr_num(y, 1)}%"))
+            else:
+                ax.yaxis.set_major_formatter(
+                    FuncFormatter(lambda y, _: _fmt_compact_axis(y, self._last_unit_sym, self._last_base_currency))
+                )
+
+            ax.tick_params(axis="y", colors="#64748B", labelsize=9, length=0, pad=8)
+            ax.tick_params(axis="x", colors="#64748B", labelsize=9, length=0, pad=8)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            ax.spines["left"].set_visible(False)
+            ax.spines["bottom"].set_color("#1E2634")
+            ax.grid(axis="y", color="#1E2634", linewidth=0.75, linestyle="-", alpha=0.75)
+            ax.set_xlim(-0.3, max(1.0, float(n_pts - 1) + 0.35))
+
+            # Interactive Crosshair & Obsidian Tooltip
+            annot = ax.annotate(
                 "",
-                xy=(dates.iloc[-1], vals[-1]),
-                xytext=(14, 14), textcoords="offset points",
+                xy=(x_idx[-1], y_vals[-1]),
+                xytext=(14, 12), textcoords="offset points",
                 ha="left", va="bottom",
-                fontsize=9.5, fontweight="bold", color="#FBBF24",
-                bbox=dict(boxstyle="round,pad=0.5", facecolor=BG_SURFACE, edgecolor="#FBBF24", linewidth=1.3, alpha=0.96),
-                arrowprops=dict(arrowstyle="->", color="#FBBF24", lw=1.2),
+                fontsize=9.2, fontweight="bold", color="#F8FAFC",
+                bbox=dict(
+                    boxstyle="round,pad=0.55", facecolor="#18202C",
+                    edgecolor="#38BDF8", linewidth=1.2, alpha=0.97,
+                ),
                 visible=False, zorder=10, annotation_clip=False,
             )
-            vline = ax1.axvline(x=dates.iloc[-1], color="#FBBF2440", linewidth=1.2, linestyle="--", visible=False, zorder=2)
-            highlight, = ax1.plot(
-                [], [], "o", color="#FBBF24", markersize=10, zorder=5, visible=False,
-                markeredgecolor="#FBBF2480", markeredgewidth=2,
+            vline = ax.axvline(x=x_idx[-1], color="#38BDF866", linewidth=1.1, linestyle="--", visible=False, zorder=3)
+            hl_dot, = ax.plot(
+                [], [], "o", color=line_clr, markersize=8.5, zorder=7, visible=False,
+                markeredgecolor="#F8FAFC", markeredgewidth=1.8,
             )
 
             if self._hist_cid is not None:
@@ -172,68 +574,70 @@ class PerformanceTab(QWidget):
                 except Exception:
                     pass
 
-            dates_num = mdates.date2num(dates.tolist())
-            hover_state = {"visible": False}
+            hover_state = {"visible": False, "idx": -1}
 
-            def on_hover(event, _ax=ax1, _annot=annot, _vline=vline, _hl=highlight,
-                         _dn=dates_num, _vals=vals, _dates=dates, _pct=df["change_pct"].values,
-                         _canvas=self.hist_canvas, _state=hover_state, _sym=unit_sym, _dec=fmt_dec):
-                if event.inaxes != _ax:
+            def on_hover(
+                event, _ax=ax, _annot=annot, _vline=vline, _hl=hl_dot,
+                _x=x_idx, _y=y_vals, _raw=raw_vals, _dates=dates, _dpct=daily_pcts,
+                _canvas=self.hist_canvas, _state=hover_state,
+                _sym=self._last_unit_sym, _dec=fmt_dec, _mode=self._chart_mode,
+            ):
+                if event.inaxes != _ax or event.xdata is None:
                     if _state["visible"]:
                         _annot.set_visible(False)
                         _vline.set_visible(False)
                         _hl.set_visible(False)
                         _state["visible"] = False
-                        _canvas.draw_idle()
-                    return
-                if event.xdata is None:
-                    return
-                dists = [abs(event.xdata - xd) for xd in _dn]
-                idx = min(range(len(dists)), key=lambda i: dists[i])
-                span = (_dn[-1] - _dn[0]) if len(_dn) > 1 else 1
-                if dists[idx] > span * 0.08 and span > 0:
-                    if _state["visible"]:
-                        _annot.set_visible(False)
-                        _vline.set_visible(False)
-                        _hl.set_visible(False)
-                        _state["visible"] = False
+                        _state["idx"] = -1
                         _canvas.draw_idle()
                     return
 
-                v = _vals[idx]
-                pct = _pct[idx]
-                d = _dates.iloc[idx]
-                sign = "+" if pct >= 0 else ""
-                clr = "#10B981" if pct >= 0 else "#EF4444"
+                idx = int(round(event.xdata))
+                idx = max(0, min(len(_x) - 1, idx))
+                if _state["visible"] and _state["idx"] == idx:
+                    return
+
+                d = _dates[idx]
+                yv = _y[idx]
+                rv = _raw[idx]
+                dp = _dpct[idx]
+                dp_sign = "+" if dp >= 0 else "-"
+                clr = ACCENT_EMERALD if dp >= 0 else "#EF4444"
+
+                if _mode == "return":
+                    r_sign = "+" if yv >= 0 else "-"
+                    body_line = f"Getiri : {r_sign}%{_fmt_tr_num(abs(yv), 2)} ({_fmt_tr_num(rv, _dec)} {_sym})"
+                else:
+                    body_line = f"Değer  : {_fmt_tr_num(rv, _dec)} {_sym}"
+
                 _annot.set_text(
-                    f"Tarih  : {d.strftime('%d %b %Y')}\n"
-                    f"Değer  : {v:,.{_dec}f} {_sym}\n"
-                    f"Değişim: {sign}{pct:.2f}%"
+                    f"{_fmt_tr_date(d, include_year=True)}\n"
+                    f"{body_line}\n"
+                    f"Günlük : {dp_sign}%{_fmt_tr_num(abs(dp), 2)}"
                 )
-                _annot.xy = (d, v)
+                _annot.xy = (_x[idx], yv)
                 _annot.get_bbox_patch().set_edgecolor(clr)
-                _annot.set_color(clr)
 
-                mid_x = (_dn[0] + _dn[-1]) / 2
-                on_left = _dn[idx] < mid_x
-                y_min, y_max = _ax.get_ylim()
-                near_top = v > (y_min + (y_max - y_min) * 0.65)
+                on_left = idx < (len(_x) / 2.0)
+                ymn, ymx = _ax.get_ylim()
+                near_top = yv > (ymn + (ymx - ymn) * 0.62)
                 _annot.set_ha("left" if on_left else "right")
                 _annot.set_va("top" if near_top else "bottom")
-                _annot.set_position((14 if on_left else -14, -40 if near_top else 14))
+                _annot.set_position((14 if on_left else -14, -14 if near_top else 14))
 
-                _vline.set_xdata([d, d])
-                _vline.set_color(clr + "50")
+                _vline.set_xdata([_x[idx], _x[idx]])
+                _vline.set_color(clr + "60")
                 _vline.set_visible(True)
-                _hl.set_data([d], [v])
+                _hl.set_data([_x[idx]], [yv])
                 _hl.set_color(clr)
                 _hl.set_visible(True)
                 _annot.set_visible(True)
                 _state["visible"] = True
+                _state["idx"] = idx
                 _canvas.draw_idle()
 
             self._hist_cid = self.hist_canvas.mpl_connect("motion_notify_event", on_hover)
-            self.hist_fig.tight_layout(pad=1.5)
+            self.hist_fig.tight_layout(pad=1.2)
             self.hist_canvas.draw_idle()
         except Exception as e:
             _LOGGER.error(f"PerformanceTab chart error: {e}")

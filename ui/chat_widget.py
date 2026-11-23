@@ -52,18 +52,22 @@ class AIChatWidget(QWidget):
         # Hide container itself; bubble and drawer float directly on parent_widget
         self.hide()
 
-        # 1. Floating Bubble Button
-        self.btn_bubble = QPushButton("🤖\nAI", parent_widget)
+        # 1. Floating Bubble Button (clean institutional obsidian-cyan AI pill, never clips corner grip)
+        self.btn_bubble = QPushButton("✦ AI", parent_widget)
         self.btn_bubble.setCursor(Qt.PointingHandCursor)
-        self.btn_bubble.setFixedSize(58, 58)
+        self.btn_bubble.setFixedSize(64, 42)
+        self.btn_bubble.setToolTip("Plutus AI Finansal Asistanı Aç")
         self.btn_bubble.setStyleSheet(
             """
             QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7C3AED, stop:1 #5B21B6);
-                color: #FFFFFF; border-radius: 29px; font-weight: 800; font-size: 14px;
-                border: 1.5px solid rgba(167, 139, 250, 0.70);
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #162133, stop:1 #1B1836);
+                color: #F8FAFC; border-radius: 21px; font-weight: 800; font-size: 12px; letter-spacing: 0.6px;
+                border: 1px solid rgba(56, 189, 248, 0.45);
             }
-            QPushButton:hover { background: #6D28D9; border-color: #C4B5FD; }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #6366F1);
+                border-color: #7DD3FC;
+            }
             """
         )
         self.btn_bubble.clicked.connect(self.toggle_drawer)
@@ -97,8 +101,8 @@ class AIChatWidget(QWidget):
         ch_lay = QHBoxLayout(chat_header)
         ch_lay.setContentsMargins(16, 0, 12, 0)
 
-        lbl_ai = QLabel("🤖  Plutus AI")
-        lbl_ai.setStyleSheet("color: #F8FAFC; font-size: 14px; font-weight: 800; border: none; background: transparent;")
+        lbl_ai = QLabel("✦  Plutus AI")
+        lbl_ai.setStyleSheet("color: #F8FAFC; font-size: 13.5px; font-weight: 800; letter-spacing: 0.4px; border: none; background: transparent;")
 
         btn_close = QPushButton("✕")
         btn_close.setFixedSize(30, 30)
@@ -216,16 +220,17 @@ class AIChatWidget(QWidget):
     def reposition(self):
         pw = self._parent.width()
         ph = self._parent.height()
-        bw, bh = 58, 58
-        margin = 24
-        self.btn_bubble.move(max(8, pw - bw - margin), max(48, ph - bh - margin))
+        bw, bh = self.btn_bubble.width(), self.btn_bubble.height()
+        margin_x = 24
+        margin_y = 26
+        self.btn_bubble.move(max(8, pw - bw - margin_x), max(48, ph - bh - margin_y))
         self.btn_bubble.raise_()
 
-        fw = 370
-        fh = min(520, max(320, ph - bh - margin - 72))
+        fw = 376
+        fh = min(520, max(320, ph - bh - margin_y - 72))
         self.chat_frame.setFixedSize(fw, fh)
-        target_x = max(8, pw - fw - margin)
-        target_y = max(48, ph - fh - bh - margin - 12)
+        target_x = max(8, pw - fw - margin_x)
+        target_y = max(48, ph - fh - bh - margin_y - 12)
         if not self._drawer_anim or self._drawer_anim.state() != QPropertyAnimation.Running:
             self.chat_frame.move(target_x, target_y)
         if self.chat_frame.isVisible():
@@ -234,9 +239,10 @@ class AIChatWidget(QWidget):
     def toggle_drawer(self):
         pw = self._parent.width()
         ph = self._parent.height()
-        bw, bh, margin = 58, 58, 24
+        bw, bh = self.btn_bubble.width(), self.btn_bubble.height()
+        margin_x, margin_y = 24, 26
         fw, fh = self.chat_frame.width(), self.chat_frame.height()
-        end_pos = QPoint(max(8, pw - fw - margin), max(48, ph - fh - bh - margin - 12))
+        end_pos = QPoint(max(8, pw - fw - margin_x), max(48, ph - fh - bh - margin_y - 12))
         start_pos = QPoint(end_pos.x(), end_pos.y() + 26)
 
         if self._drawer_anim:
