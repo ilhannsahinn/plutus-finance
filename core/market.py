@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from email.utils import parsedate_to_datetime
 import json
+import logging
 import math
 import os
 import threading
@@ -18,6 +19,28 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import requests
 import yfinance as yf
+
+# Silence noisy yfinance stderr/stdout 404 & delisted warnings; errors are logged cleanly via self.logger
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+
+# Legacy / renamed / typo BIST ticker aliases mapped to active Yahoo Finance symbols
+_BIST_TICKER_ALIASES = {
+    "IPEKE": "TRENJ",
+    "KOZAA": "TRMET",
+    "KOZAL": "TRALT",
+    "KARDM": "KRDMD",
+    "TARKN": "TARKM",
+}
+
+
+def _resolve_bist_symbol(ticker: str) -> str:
+    clean = str(ticker or "").strip().upper()
+    if not clean:
+        return ""
+    if clean.endswith(".IS"):
+        base = clean[:-3]
+        return f"{_BIST_TICKER_ALIASES.get(base, base)}.IS"
+    return _BIST_TICKER_ALIASES.get(clean, clean)
 
 try:
     import pandas as pd
@@ -76,7 +99,7 @@ class MarketDataService:
             if not full_ticker:
                 return 0.0
 
-            stock = yf.Ticker(full_ticker)
+            stock = yf.Ticker(_resolve_bist_symbol(full_ticker))
             price = None
             try:
                 fi_price = stock.fast_info.get("last_price")
@@ -113,7 +136,7 @@ class MarketDataService:
                 "6mo": "6mo",
             }
             yf_period = valid_periods.get((period or "1y").lower(), "1y")
-            df = yf.Ticker(full_ticker).history(period=yf_period, interval="1d")
+            df = yf.Ticker(_resolve_bist_symbol(full_ticker)).history(period=yf_period, interval="1d")
             if df is None or df.empty:
                 return {"status": "error", "message": "Grafik verisi bulunamadı."}
 
@@ -190,7 +213,7 @@ class MarketDataService:
                 return dict(cached[1])
 
         try:
-            stock = yf.Ticker(full_ticker)
+            stock = yf.Ticker(_resolve_bist_symbol(full_ticker))
             history = stock.history(period="60d")
             if history is None or history.empty:
                 return {"status": "error"}
@@ -685,7 +708,7 @@ class MarketDataService:
 
         def _process_one(tick: str) -> list:
             local_entries = []
-            clean_t = str(tick).replace(".IS", "").strip().upper()
+            clean_t = _resolve_bist_symbol(str(tick).replace(".IS", "").strip().upper())
             if not clean_t:
                 return local_entries
             base_name = existing_names.get(clean_t, clean_t)

@@ -335,11 +335,12 @@ BIST100_TICKERS = sorted(
         "AEFES", "AGHOL", "AKBNK", "AKSA", "AKSEN", "ALARK", "ALBRK", "ARCLK", "ASELS", "ASTOR",
         "BERA", "BIMAS", "BRSAN", "BRYAT", "BUCIM", "CANTE", "CCOLA", "CIMSA", "CWENE",
         "DOAS", "DOHOL", "EGEEN", "EKGYO", "ENJSA", "ENKAI", "EREGL", "EUPWR", "FROTO", "GARAN",
-        "GUBRF", "GWIND", "HEKTS", "IPEKE", "ISCTR", "ISGYO", "ISMEN", "KARDM", "KCHOL", "KONTR",
-        "KORDS", "KOZAA", "KOZAL", "KRDMD", "KSTUR", "MAVI", "MGROS", "MIATK", "NTGAZ", "NUHCM",
+        "GUBRF", "GWIND", "HEKTS", "ISCTR", "ISGYO", "ISMEN", "KCHOL", "KONTR",
+        "KORDS", "KRDMD", "KSTUR", "MAVI", "MGROS", "MIATK", "NTGAZ", "NUHCM",
         "ODAS", "OTKAR", "OYAKC", "PETKM", "PGSUS", "QUAGR", "SAHOL", "SASA", "SISE", "SMRTG",
-        "SOKM", "TARKN", "TAVHL", "TCELL", "THYAO", "TKFEN", "TOASO", "TSKB", "TTKOM", "TUPRS",
-        "TURSG", "ULKER", "VAKBN", "VESBE", "VESTL", "YEOTK", "YKBNK", "ZOREN",
+        "SOKM", "TARKM", "TAVHL", "TCELL", "THYAO", "TKFEN", "TOASO", "TRALT", "TRENJ", "TRMET",
+        "TSKB", "TTKOM", "TUPRS", "TURSG", "ULKER", "VAKBN", "VESBE", "VESTL", "YEOTK", "YKBNK",
+        "ZOREN",
     ]
 )
 

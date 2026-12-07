@@ -74,9 +74,9 @@ class PerformanceTab(QWidget):
     """Bento Pro Terminal performance analytics panel with interactive multi-mode chart."""
 
     _BENTO_CARD_QSS = (
-        f"QFrame#PerfBento {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
+        "QFrame#PerfBento { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
         "border: 1px solid rgba(255, 255, 255, 0.08); border-top: 1px solid rgba(255, 255, 255, 0.14); "
-        "border-radius: 13px; }}"
+        "border-radius: 13px; }"
     )
     _SEG_WRAP_QSS = (
         f"QFrame {{ background: {BG_CANVAS}; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 9px; }}"
