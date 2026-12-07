@@ -49,6 +49,7 @@ user_data/
 app_data/
 old_data/
 docs/
+linkedin_gorseller/
 
 # IDE / OS
 .vscode/

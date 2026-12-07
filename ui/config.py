@@ -67,10 +67,80 @@ def get_data_path(username: str = "") -> str:
     return os.path.join(USER_DATA_DIR, f"{name}_data.json")
 
 
+DEFAULT_USER_SETTINGS = {
+    "telegram_token": "",
+    "theme_mode": "dark",               # "dark" | "light"
+    "default_currency": "TRY",          # "TRY" | "USD" | "GOLD"
+    "default_sort": "weight_desc",      # "weight_desc" | "pl_desc" | "pl_pct_desc" | "daily_desc" | "alpha_asc"
+    "row_density": "standard",          # "standard" | "compact"
+    "start_in_privacy_mode": False,
+    "ai_model_tier": "flash",           # "flash" | "pro"
+    "ai_perspective": "balanced",       # "balanced" | "dividend" | "technical"
+    "show_ai_bubble": True,
+    "live_auto_start": True,
+    "live_flash_enabled": True,
+    "fallback_poll_sec": 30,            # 15 | 30 | 60
+    "default_chart_period": "1y",       # "1mo" | "3mo" | "6mo" | "1y"
+    "default_chart_mode": "candlestick",# "candlestick" | "area"
+    "idle_lock_minutes": 0,             # 0 | 15 | 30
+    "report_title": "",
+    "export_dir": "",
+    "auto_open_exports": True,
+}
+
+
+def _sanitize_settings(raw: dict) -> dict:
+    merged = dict(DEFAULT_USER_SETTINGS)
+    if not isinstance(raw, dict):
+        return merged
+    merged["telegram_token"] = str(raw.get("telegram_token", "") or "").strip()
+    merged["theme_mode"] = raw.get("theme_mode") if raw.get("theme_mode") in ("dark", "light") else "dark"
+    merged["default_currency"] = (
+        raw.get("default_currency") if raw.get("default_currency") in ("TRY", "USD", "GOLD") else "TRY"
+    )
+    valid_sorts = {"weight_desc", "pl_desc", "pl_pct_desc", "daily_desc", "alpha_asc"}
+    merged["default_sort"] = raw.get("default_sort") if raw.get("default_sort") in valid_sorts else "weight_desc"
+    merged["row_density"] = raw.get("row_density") if raw.get("row_density") in ("standard", "compact") else "standard"
+    merged["start_in_privacy_mode"] = bool(raw.get("start_in_privacy_mode", False))
+    merged["ai_model_tier"] = raw.get("ai_model_tier") if raw.get("ai_model_tier") in ("flash", "pro") else "flash"
+    merged["ai_perspective"] = (
+        raw.get("ai_perspective") if raw.get("ai_perspective") in ("balanced", "dividend", "technical") else "balanced"
+    )
+    merged["show_ai_bubble"] = bool(raw.get("show_ai_bubble", True))
+    merged["live_auto_start"] = bool(raw.get("live_auto_start", True))
+    merged["live_flash_enabled"] = bool(raw.get("live_flash_enabled", True))
+    try:
+        poll_v = int(raw.get("fallback_poll_sec", 30))
+    except (TypeError, ValueError):
+        poll_v = 30
+    merged["fallback_poll_sec"] = poll_v if poll_v in (15, 30, 60) else 30
+    merged["default_chart_period"] = (
+        raw.get("default_chart_period") if raw.get("default_chart_period") in ("1mo", "3mo", "6mo", "1y") else "1y"
+    )
+    merged["default_chart_mode"] = (
+        raw.get("default_chart_mode") if raw.get("default_chart_mode") in ("candlestick", "area") else "candlestick"
+    )
+    try:
+        idle_v = int(raw.get("idle_lock_minutes", 0))
+    except (TypeError, ValueError):
+        idle_v = 0
+    merged["idle_lock_minutes"] = idle_v if idle_v in (0, 15, 30) else 0
+    merged["report_title"] = str(raw.get("report_title", "") or "").strip()[:90]
+    merged["export_dir"] = str(raw.get("export_dir", "") or "").strip()
+    merged["auto_open_exports"] = bool(raw.get("auto_open_exports", True))
+    return merged
+
+
 def load_app_data(username: str = "") -> dict:
     """Loads per-user portfolio/assets/favorites/settings JSON safely with UTF-8 encoding."""
     path = get_data_path(username)
-    default_doc = {"portfolio": {}, "assets": {}, "favorites": [], "alerts": [], "settings": {"telegram_token": ""}}
+    default_doc = {
+        "portfolio": {},
+        "assets": {},
+        "favorites": [],
+        "alerts": [],
+        "settings": dict(DEFAULT_USER_SETTINGS),
+    }
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -80,7 +150,7 @@ def load_app_data(username: str = "") -> dict:
                 data.setdefault("portfolio", {})
                 data.setdefault("favorites", [])
                 data.setdefault("alerts", [])
-                data.setdefault("settings", {"telegram_token": ""})
+                data["settings"] = _sanitize_settings(data.get("settings", {}))
                 return data
         except Exception as e:
             _LOGGER.error(f"Error loading user data ({path}): {e}")
@@ -92,6 +162,43 @@ def save_app_data(data: dict, username: str = "") -> bool:
     return atomic_write_json(get_data_path(username), data, indent=4)
 
 
+def get_user_settings(username: str = "") -> dict:
+    """Returns sanitized per-user settings merged with DEFAULT_USER_SETTINGS."""
+    data = load_app_data(username)
+    return _sanitize_settings(data.get("settings", {}))
+
+
+def update_user_settings(updates: dict, username: str = "") -> dict:
+    """Atomically updates one or more keys in per-user settings and returns sanitized settings."""
+    data = load_app_data(username)
+    cur = _sanitize_settings(data.get("settings", {}))
+    if isinstance(updates, dict):
+        cur.update(updates)
+    clean = _sanitize_settings(cur)
+    data["settings"] = clean
+    save_app_data(data, username)
+    if isinstance(updates, dict) and "theme_mode" in updates:
+        prefs = load_login_prefs()
+        save_login_prefs(
+            prefs.get("remember_me", True),
+            prefs.get("last_username", ""),
+            hidden_profiles=prefs.get("hidden_profiles", []),
+            theme_mode=clean["theme_mode"],
+        )
+    return clean
+
+
+def get_default_export_dir(username: str = "") -> str:
+    """Resolves user's configured export folder, falling back to Desktop or USER_DATA_DIR."""
+    cfg_dir = get_user_settings(username).get("export_dir", "")
+    if cfg_dir and os.path.isdir(cfg_dir):
+        return cfg_dir
+    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+    if os.path.isdir(desktop):
+        return desktop
+    return USER_DATA_DIR
+
+
 def get_gemini_api_key() -> str:
     """Returns configured Gemini API key, filtering out legacy placeholder 'YOUR_TOKEN'."""
     data = load_app_data()
@@ -101,14 +208,16 @@ def get_gemini_api_key() -> str:
 
 def save_gemini_api_key(key: str) -> bool:
     data = load_app_data()
-    data.setdefault("settings", {})["telegram_token"] = (key or "").strip()
+    settings = _sanitize_settings(data.get("settings", {}))
+    settings["telegram_token"] = (key or "").strip()
+    data["settings"] = settings
     return save_app_data(data)
 
 
 def load_login_prefs() -> dict:
-    """Loads non-sensitive login UX preferences (remember last username & hidden quick-profile list)."""
+    """Loads non-sensitive login UX preferences (remember last username, hidden profiles & theme_mode)."""
     path = os.path.join(APP_DATA_DIR, "login_prefs.json")
-    default_prefs = {"remember_me": True, "last_username": "", "hidden_profiles": []}
+    default_prefs = {"remember_me": True, "last_username": "", "hidden_profiles": [], "theme_mode": "dark"}
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -116,21 +225,31 @@ def load_login_prefs() -> dict:
             if isinstance(data, dict):
                 raw_hidden = data.get("hidden_profiles", [])
                 hidden = [str(u).strip() for u in raw_hidden if str(u or "").strip()] if isinstance(raw_hidden, list) else []
+                t_mode = data.get("theme_mode") if data.get("theme_mode") in ("dark", "light") else "dark"
                 return {
                     "remember_me": bool(data.get("remember_me", True)),
                     "last_username": str(data.get("last_username", "") or "").strip(),
                     "hidden_profiles": hidden,
+                    "theme_mode": t_mode,
                 }
         except Exception as e:
             _LOGGER.error(f"Error loading login_prefs.json: {e}")
     return default_prefs
 
 
-def save_login_prefs(remember_me: bool, last_username: str = "", hidden_profiles: list = None) -> bool:
-    """Atomically persists remember-last-username & hidden quick-profile preferences in app_data/login_prefs.json."""
+def save_login_prefs(
+    remember_me: bool,
+    last_username: str = "",
+    hidden_profiles: list = None,
+    theme_mode: str = None,
+) -> bool:
+    """Atomically persists remember-last-username, hidden profiles & theme_mode in app_data/login_prefs.json."""
     path = os.path.join(APP_DATA_DIR, "login_prefs.json")
+    existing = load_login_prefs()
     if hidden_profiles is None:
-        hidden_profiles = load_login_prefs().get("hidden_profiles", [])
+        hidden_profiles = existing.get("hidden_profiles", [])
+    if theme_mode not in ("dark", "light"):
+        theme_mode = existing.get("theme_mode", "dark")
     clean_hidden = []
     seen = set()
     for u in hidden_profiles or []:
@@ -142,6 +261,7 @@ def save_login_prefs(remember_me: bool, last_username: str = "", hidden_profiles
         "remember_me": bool(remember_me),
         "last_username": (last_username or "").strip() if remember_me else "",
         "hidden_profiles": clean_hidden,
+        "theme_mode": theme_mode,
     }
     return atomic_write_json(path, payload, indent=2)
 

@@ -33,6 +33,8 @@ from ui.theme import (
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    get_theme,
+    is_light_mode,
 )
 
 _LOGGER = get_logger("plutus.ui.performance")
@@ -159,16 +161,17 @@ class PerformanceTab(QWidget):
         kpi_grid.addWidget(self.hero_pl_card, 0, 0)
 
         # Card 2: Daily Change + Historical Peak Value
-        card_daily = QFrame()
-        card_daily.setObjectName("PerfBento")
-        card_daily.setMinimumHeight(106)
-        card_daily.setStyleSheet(self._BENTO_CARD_QSS)
-        c2 = QVBoxLayout(card_daily)
+        self.card_daily = QFrame()
+        self.card_daily.setObjectName("PerfBento")
+        self.card_daily.setMinimumHeight(106)
+        self.card_daily.setStyleSheet(self._BENTO_CARD_QSS)
+        c2 = QVBoxLayout(self.card_daily)
         c2.setContentsMargins(16, 13, 16, 13)
         c2.setSpacing(6)
 
-        lbl_h2 = QLabel("GÜNLÜK DEĞİŞİM")
-        lbl_h2.setStyleSheet(
+        self.lbl_h1 = lbl_h1
+        self.lbl_h2 = QLabel("GÜNLÜK DEĞİŞİM")
+        self.lbl_h2.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
@@ -182,22 +185,22 @@ class PerformanceTab(QWidget):
             f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 600; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
-        c2.addWidget(lbl_h2)
+        c2.addWidget(self.lbl_h2)
         c2.addWidget(self.lbl_daily_pl)
         c2.addWidget(self.lbl_peak)
-        kpi_grid.addWidget(card_daily, 0, 1)
+        kpi_grid.addWidget(self.card_daily, 0, 1)
 
         # Card 3: Daily Leader / Laggard Movers
-        card_movers = QFrame()
-        card_movers.setObjectName("PerfBento")
-        card_movers.setMinimumHeight(106)
-        card_movers.setStyleSheet(self._BENTO_CARD_QSS)
-        c3 = QVBoxLayout(card_movers)
+        self.card_movers = QFrame()
+        self.card_movers.setObjectName("PerfBento")
+        self.card_movers.setMinimumHeight(106)
+        self.card_movers.setStyleSheet(self._BENTO_CARD_QSS)
+        c3 = QVBoxLayout(self.card_movers)
         c3.setContentsMargins(16, 13, 16, 13)
         c3.setSpacing(6)
 
-        lbl_h3 = QLabel("GÜNÜN LİDER / DİP")
-        lbl_h3.setStyleSheet(
+        self.lbl_h3 = QLabel("GÜNÜN LİDER / DİP")
+        self.lbl_h3.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
@@ -211,18 +214,18 @@ class PerformanceTab(QWidget):
             f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
-        c3.addWidget(lbl_h3)
+        c3.addWidget(self.lbl_h3)
         c3.addWidget(self.lbl_best)
         c3.addWidget(self.lbl_worst)
-        kpi_grid.addWidget(card_movers, 0, 2)
+        kpi_grid.addWidget(self.card_movers, 0, 2)
 
         layout.addLayout(kpi_grid)
 
         # ── Interactive Bento Chart Card ──
-        chart_card = QFrame()
-        chart_card.setObjectName("PerfBento")
-        chart_card.setStyleSheet(self._BENTO_CARD_QSS)
-        cc_lay = QVBoxLayout(chart_card)
+        self.chart_card = QFrame()
+        self.chart_card.setObjectName("PerfBento")
+        self.chart_card.setStyleSheet(self._BENTO_CARD_QSS)
+        cc_lay = QVBoxLayout(self.chart_card)
         cc_lay.setContentsMargins(16, 14, 16, 12)
         cc_lay.setSpacing(10)
 
@@ -230,10 +233,10 @@ class PerformanceTab(QWidget):
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(10)
 
-        mode_wrap = QFrame()
-        mode_wrap.setStyleSheet(self._SEG_WRAP_QSS)
-        mode_wrap.setFixedHeight(32)
-        mw_lay = QHBoxLayout(mode_wrap)
+        self.mode_wrap = QFrame()
+        self.mode_wrap.setStyleSheet(self._SEG_WRAP_QSS)
+        self.mode_wrap.setFixedHeight(32)
+        mw_lay = QHBoxLayout(self.mode_wrap)
         mw_lay.setContentsMargins(3, 3, 3, 3)
         mw_lay.setSpacing(2)
 
@@ -245,7 +248,7 @@ class PerformanceTab(QWidget):
             btn.setFixedHeight(24)
             btn.clicked.connect(lambda _, m=mode: self._set_chart_mode(m))
             mw_lay.addWidget(btn)
-        ctrl_row.addWidget(mode_wrap)
+        ctrl_row.addWidget(self.mode_wrap)
 
         self.lbl_cost_pill = QLabel("")
         self.lbl_cost_pill.setVisible(False)
@@ -257,10 +260,10 @@ class PerformanceTab(QWidget):
         ctrl_row.addWidget(self.lbl_cost_pill)
         ctrl_row.addStretch()
 
-        period_wrap = QFrame()
-        period_wrap.setStyleSheet(self._SEG_WRAP_QSS)
-        period_wrap.setFixedHeight(32)
-        pw_lay = QHBoxLayout(period_wrap)
+        self.period_wrap = QFrame()
+        self.period_wrap.setStyleSheet(self._SEG_WRAP_QSS)
+        self.period_wrap.setFixedHeight(32)
+        pw_lay = QHBoxLayout(self.period_wrap)
         pw_lay.setContentsMargins(3, 3, 3, 3)
         pw_lay.setSpacing(2)
 
@@ -273,32 +276,86 @@ class PerformanceTab(QWidget):
             b.clicked.connect(lambda _, c=code: self._set_period(c))
             pw_lay.addWidget(b)
             self._period_btns[code] = b
-        ctrl_row.addWidget(period_wrap)
+        ctrl_row.addWidget(self.period_wrap)
         cc_lay.addLayout(ctrl_row)
 
-        self.hist_fig = Figure(figsize=(12, 4.8), facecolor="#111622")
+        self.hist_fig = Figure(figsize=(12, 4.8), facecolor=get_theme()["chart_bg"])
         self.hist_canvas = FigureCanvas(self.hist_fig)
         self.hist_canvas.setMinimumHeight(410)
         self.hist_canvas.setStyleSheet("background: transparent; border: none;")
         cc_lay.addWidget(self.hist_canvas, 1)
 
-        layout.addWidget(chart_card, 1)
-        self._sync_toggle_styles()
+        layout.addWidget(self.chart_card, 1)
+        self._hero_accent_hex = ACCENT_EMERALD
+        self.apply_theme()
+
+    def _bento_qss(self) -> str:
+        t = get_theme()
+        return (
+            f"QFrame#PerfBento {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            f"stop:0 {t['bg_card_top']}, stop:1 {t['bg_card_bot']}); "
+            f"border: 1px solid {t['border_hairline']}; border-top: 1px solid {t['border_top_glow']}; "
+            "border-radius: 13px; }"
+        )
 
     def _set_hero_border_color(self, accent_hex: str):
+        self._hero_accent_hex = accent_hex
+        t = get_theme()
         self.hero_pl_card.setStyleSheet(
-            "QFrame#PerfHeroCard { "
-            "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
-            "border: 1px solid rgba(255, 255, 255, 0.08); "
-            "border-top: 1px solid rgba(255, 255, 255, 0.15); "
+            f"QFrame#PerfHeroCard {{ "
+            f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['bg_card_top']}, stop:1 {t['bg_card_bot']}); "
+            f"border: 1px solid {t['border_hairline']}; "
+            f"border-top: 1px solid {t['border_top_glow']}; "
             f"border-left: 3px solid {accent_hex}; border-radius: 13px; }}"
         )
 
     def _sync_toggle_styles(self):
-        self.btn_mode_val.setStyleSheet(self._SEG_ACT_QSS if self._chart_mode == "value" else self._SEG_IDLE_QSS)
-        self.btn_mode_ret.setStyleSheet(self._SEG_ACT_QSS if self._chart_mode == "return" else self._SEG_IDLE_QSS)
+        t = get_theme()
+        light = is_light_mode()
+        act_qss = (
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            f"stop:0 {'rgba(2, 132, 199, 0.16)' if light else 'rgba(56, 189, 248, 0.24)'}, "
+            f"stop:1 {'rgba(124, 58, 237, 0.16)' if light else 'rgba(139, 92, 246, 0.24)'}); "
+            f"color: {t['text_primary']}; border: 1px solid rgba(139, 92, 246, 0.48); border-radius: 6px; "
+            f"padding: 0 11px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
+        )
+        idle_qss = (
+            f"QPushButton {{ background: transparent; color: {t['text_muted']}; border: none; border-radius: 6px; "
+            f"padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
+            f"QPushButton:hover {{ color: {t['text_primary']}; background: {t['bg_elevated']}; }}"
+        )
+        self.btn_mode_val.setStyleSheet(act_qss if self._chart_mode == "value" else idle_qss)
+        self.btn_mode_ret.setStyleSheet(act_qss if self._chart_mode == "return" else idle_qss)
         for code, btn in self._period_btns.items():
-            btn.setStyleSheet(self._SEG_ACT_QSS if code == self._period else self._SEG_IDLE_QSS)
+            btn.setStyleSheet(act_qss if code == self._period else idle_qss)
+
+    def apply_theme(self):
+        t = get_theme()
+        bento = self._bento_qss()
+        self._set_hero_border_color(getattr(self, "_hero_accent_hex", t["accent_emerald"]))
+        for card in (self.card_daily, self.card_movers, self.chart_card):
+            card.setStyleSheet(bento)
+        seg_wrap_qss = f"QFrame {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 9px; }}"
+        self.mode_wrap.setStyleSheet(seg_wrap_qss)
+        self.period_wrap.setStyleSheet(seg_wrap_qss)
+        for h in (self.lbl_h1, self.lbl_h2, self.lbl_h3):
+            h.setStyleSheet(
+                f"color: {t['text_muted']}; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; "
+                f"font-family: {SANS_FONT}; background: transparent; border: none;"
+            )
+        self.lbl_win_ratio.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_peak.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.win_bar._track_color.setNamedColor("#CBD5E1" if is_light_mode() else "#1E2634")
+        self.win_bar.update()
+        self._sync_toggle_styles()
+        if self._last_history_rows:
+            self._redraw_cached()
 
     def _set_chart_mode(self, mode: str):
         if mode == self._chart_mode:
@@ -393,20 +450,21 @@ class PerformanceTab(QWidget):
         )
 
         # Card 3: Best / Worst Daily Movers
+        t = get_theme()
         def _fmt_mover(prefix: str, item_d: dict, icon_clr: str) -> str:
             if item_d["pct"] is None:
-                return f"<span style='color:{TEXT_MUTED};'>{prefix}  —</span>"
+                return f"<span style='color:{t['text_muted']};'>{prefix}  —</span>"
             p = item_d["pct"]
-            p_clr = ACCENT_EMERALD if p >= 0 else "#EF4444"
+            p_clr = t["accent_emerald"] if p >= 0 else t["accent_crimson"]
             p_sign = "+" if p >= 0 else "-"
             return (
                 f"<span style='color:{icon_clr};'>{prefix}</span>&nbsp;&nbsp;"
-                f"<span style='color:{TEXT_PRIMARY}; font-weight:800;'>{item_d['ticker']}</span>&nbsp;&nbsp;"
+                f"<span style='color:{t['text_primary']}; font-weight:800;'>{item_d['ticker']}</span>&nbsp;&nbsp;"
                 f"<span style='color:{p_clr}; font-weight:700;'>{p_sign}%{_fmt_tr_num(abs(p), 2)}</span>"
             )
 
-        self.lbl_best.setText(_fmt_mover("▲", best_stock, ACCENT_EMERALD))
-        self.lbl_worst.setText(_fmt_mover("▼", worst_stock, "#EF4444"))
+        self.lbl_best.setText(_fmt_mover("▲", best_stock, t["accent_emerald"]))
+        self.lbl_worst.setText(_fmt_mover("▼", worst_stock, t["accent_crimson"]))
 
     def update_history_chart(self, history_rows: list, divisor: float, unit_sym: str, base_currency: str):
         """Renders pre-fetched daily portfolio history rows in the active mode, period, and currency."""
@@ -417,8 +475,10 @@ class PerformanceTab(QWidget):
         self.btn_mode_val.setText(f"Değer ({self._last_unit_sym})")
 
         try:
+            t = get_theme()
             self.hist_fig.clear()
-            bg_plot = "#111622"
+            bg_plot = t["chart_bg"]
+            grid_clr = t["chart_grid"]
             self.hist_fig.patch.set_facecolor(bg_plot)
 
             if not self._last_history_rows:
@@ -540,25 +600,25 @@ class PerformanceTab(QWidget):
                     FuncFormatter(lambda y, _: _fmt_compact_axis(y, self._last_unit_sym, self._last_base_currency))
                 )
 
-            ax.tick_params(axis="y", colors="#64748B", labelsize=9, length=0, pad=8)
-            ax.tick_params(axis="x", colors="#64748B", labelsize=9, length=0, pad=8)
+            ax.tick_params(axis="y", colors=t["text_muted"], labelsize=9, length=0, pad=8)
+            ax.tick_params(axis="x", colors=t["text_muted"], labelsize=9, length=0, pad=8)
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
             ax.spines["left"].set_visible(False)
-            ax.spines["bottom"].set_color("#1E2634")
-            ax.grid(axis="y", color="#1E2634", linewidth=0.75, linestyle="-", alpha=0.75)
+            ax.spines["bottom"].set_color(grid_clr)
+            ax.grid(axis="y", color=grid_clr, linewidth=0.75, linestyle="-", alpha=0.75)
             ax.set_xlim(-0.3, max(1.0, float(n_pts - 1) + 0.35))
 
-            # Interactive Crosshair & Obsidian Tooltip
+            # Interactive Crosshair & Theme-Aware Tooltip
             annot = ax.annotate(
                 "",
                 xy=(x_idx[-1], y_vals[-1]),
                 xytext=(14, 12), textcoords="offset points",
                 ha="left", va="bottom",
-                fontsize=9.2, fontweight="bold", color="#F8FAFC",
+                fontsize=9.2, fontweight="bold", color=t["text_primary"],
                 bbox=dict(
-                    boxstyle="round,pad=0.55", facecolor="#18202C",
-                    edgecolor="#38BDF8", linewidth=1.2, alpha=0.97,
+                    boxstyle="round,pad=0.55", facecolor=t["bg_surface"] if is_light_mode() else "#18202C",
+                    edgecolor=t["accent_cyan"], linewidth=1.2, alpha=0.97,
                 ),
                 visible=False, zorder=10, annotation_clip=False,
             )

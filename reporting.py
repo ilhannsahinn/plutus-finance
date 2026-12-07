@@ -38,7 +38,7 @@ def _resolve_turkish_ttf_fonts() -> tuple:
     return None, None
 
 
-def export_to_excel(details: list, summary: dict, filepath: str = None) -> tuple:
+def export_to_excel(details: list, summary: dict, filepath: str = None, custom_title: str = None) -> tuple:
     """Exports portfolio summary and stock holdings into a formatted Turkish Excel workbook."""
     try:
         import openpyxl
@@ -69,7 +69,8 @@ def export_to_excel(details: list, summary: dict, filepath: str = None) -> tuple
         thin = Side(style="thin", color="CBD5E1")
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-        ws.append(["PLUTUS PORTFÖY RAPORU", ""])
+        clean_title = (custom_title or "").strip() or "PLUTUS PORTFÖY RAPORU"
+        ws.append([clean_title, ""])
         ws.cell(row=1, column=1).font = title_font
         ws.append(["Oluşturulma Tarihi", datetime.now().strftime("%d.%m.%Y %H:%M")])
         ws.append([])
@@ -159,7 +160,7 @@ def export_to_excel(details: list, summary: dict, filepath: str = None) -> tuple
         return False, f"Excel raporu oluşturulamadı: {e}"
 
 
-def export_to_pdf(details: list, summary: dict, filepath: str = None) -> tuple:
+def export_to_pdf(details: list, summary: dict, filepath: str = None, custom_title: str = None) -> tuple:
     """Exports portfolio summary and stock holdings to a UTF-8 Turkish PDF using TrueType fonts."""
     try:
         from reportlab.lib import colors
@@ -237,7 +238,8 @@ def export_to_pdf(details: list, summary: dict, filepath: str = None) -> tuple:
         )
 
         elements = []
-        elements.append(Paragraph("Plutus Portföy Raporu", title_style))
+        pdf_title = xml_escape((custom_title or "").strip() or "Plutus Portföy Raporu")
+        elements.append(Paragraph(pdf_title, title_style))
         elements.append(
             Paragraph(f"Oluşturulma Tarihi: {datetime.now().strftime('%d.%m.%Y %H:%M')}", normal_style)
         )

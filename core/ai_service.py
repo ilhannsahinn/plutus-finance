@@ -111,7 +111,71 @@ class GeminiClient:
         texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")]
         return "\n".join(texts).strip() if texts else None
 
-    def generate_content(self, api_key: str, payload: dict, timeout: int = 25) -> tuple:
+    @staticmethod
+    def _order_models_for_tier(models: list, model_tier: str = "flash") -> list:
+        base = list(models or _PREFERRED_MODELS)
+        if (model_tier or "flash").lower() == "pro":
+            pro_first = [m for m in base if "pro" in m.lower()]
+            rest = [m for m in base if m not in pro_first]
+            if not pro_first:
+                pro_first = ["models/gemini-2.5-pro", "models/gemini-1.5-pro"]
+            return (pro_first + rest)[:4]
+        return base[:4]
+
+    def test_connection(self, api_key: str) -> tuple:
+        """
+        Performs a live Gemini ListModels check (bypassing TTL cache) to verify the API key
+        and return (ok: bool, active_model_or_turkish_error: str).
+        """
+        clean = (api_key or "").strip()
+        if not self._is_valid_key(clean):
+            return False, "Geçerli bir Gemini API anahtarı girilmedi."
+        try:
+            resp = requests.get(
+                f"{self.BASE_URL}/models",
+                headers={"x-goog-api-key": clean},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                avail = []
+                for m in resp.json().get("models", []):
+                    name = m.get("name", "")
+                    methods = m.get("supportedGenerationMethods", [])
+                    lname = name.lower()
+                    if (
+                        "generateContent" in methods
+                        and "gemini" in lname
+                        and "embedding" not in lname
+                        and "vision" not in lname
+                    ):
+                        avail.append(name)
+                ordered = []
+                for pm in _PREFERRED_MODELS:
+                    if pm in avail:
+                        ordered.append(pm)
+                for dm in avail:
+                    if dm not in ordered:
+                        ordered.append(dm)
+                final_models = ordered[:4] if ordered else list(_PREFERRED_MODELS)
+                key_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+                with _MODEL_CACHE_LOCK:
+                    _MODEL_CACHE[key_hash] = (time.monotonic() + _MODEL_CACHE_TTL_SEC, list(final_models))
+                active_short = final_models[0].replace("models/", "") if final_models else "gemini-2.5-flash"
+                return True, active_short
+            if resp.status_code in (400, 401):
+                return False, "Geçersiz Gemini API Anahtarı (HTTP 400/401)."
+            if resp.status_code == 403:
+                return False, "API anahtarının bu servise erişim yetkisi yok (HTTP 403)."
+            if resp.status_code == 429:
+                return False, "Gemini API istek limiti dolu (HTTP 429). Anahtar geçerli, lütfen biraz bekleyin."
+            return False, f"Gemini sunucu yanıtı: HTTP {resp.status_code}"
+        except requests.Timeout:
+            return False, "Gemini sunucusuna bağlanırken zaman aşımı oluştu."
+        except requests.RequestException as e:
+            self.logger.error(f"test_connection error: {type(e).__name__}")
+            return False, "İnternet bağlantısı kurulamadı. Lütfen ağ bağlantınızı kontrol edin."
+
+    def generate_content(self, api_key: str, payload: dict, timeout: int = 25, model_tier: str = "flash") -> tuple:
         """
         Executes generateContent with bounded model fallback, header auth, and short-circuit on 401/403/429.
         Returns (success: bool, text_or_turkish_error: str).
@@ -123,12 +187,13 @@ class GeminiClient:
         if auth_err:
             return False, auth_err
 
+        candidate_models = self._order_models_for_tier(models, model_tier=model_tier)
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": api_key.strip(),
         }
         last_error = ""
-        for model_path in models[:4]:
+        for model_path in candidate_models:
             try:
                 resp = requests.post(
                     f"{self.BASE_URL}/{model_path}:generateContent",
@@ -165,7 +230,24 @@ class GeminiClient:
         self.logger.error(f"All Gemini models failed: {last_error}")
         return False, f"Yapay zeka modellerinden yanıt alınamadı ({last_error}). Lütfen internet bağlantınızı ve API anahtarınızı kontrol edin."
 
-    def get_stock_recommendation(self, ticker: str, ticker_data: dict, news: list, api_key: str) -> str:
+    @staticmethod
+    def _perspective_instruction_tr(perspective: str) -> str:
+        p = (perspective or "balanced").lower()
+        if p == "dividend":
+            return "Analiz Odağı: Uzun vadeli yatırım, temettü verimi sürdürülebilirliği ve nakit akışı disiplini."
+        if p == "technical":
+            return "Analiz Odağı: Kısa-orta vadeli teknik momentum, RSI(14) ve MA20 konumlanması."
+        return "Analiz Odağı: Teknik göstergeler, temettü verimi ve risk dengesini bir arada gözeten dengeli bakış."
+
+    def get_stock_recommendation(
+        self,
+        ticker: str,
+        ticker_data: dict,
+        news: list,
+        api_key: str,
+        model_tier: str = "flash",
+        perspective: str = "balanced",
+    ) -> str:
         """Produces a 5-line structured Turkish technical & news analysis strictly grounded in provided data."""
         if not self._is_valid_key(api_key):
             return "API anahtarı eksik. Lütfen Plutus AI ayarlarından Gemini API anahtarınızı girin."
@@ -181,11 +263,13 @@ class GeminiClient:
         rsi_str = f"{rsi:.2f}" if isinstance(rsi, (int, float)) else "N/A"
         yld_str = f"%{yld:.2f}" if isinstance(yld, (int, float)) else "N/A"
         news_txt = ", ".join([str(n.get("title", "")) for n in (news or [])[:3] if n.get("title")]) or "Güncel haber bulunamadı."
+        focus_line = self._perspective_instruction_tr(perspective)
 
         prompt = (
             f"Sen deneyimli ve net bir Türk borsa analistisin.\n"
             f"KESİN SIFIR HALÜSİNASYON KURALI: Yalnızca aşağıda verilen gerçek verileri kullan. "
-            f"Asla hayali hedef fiyat, temettü tarihi veya veride olmayan finansal oran uydurma.\n\n"
+            f"Asla hayali hedef fiyat, temettü tarihi veya veride olmayan finansal oran uydurma.\n"
+            f"{focus_line}\n\n"
             f"Hisse: {ticker}\n"
             f"Veriler: Fiyat={price_str} | MA20={ma20_str} | RSI={rsi_str} | 5Y Ort. Temettü Verimi={yld_str}\n"
             f"Son Haberler: {news_txt}\n\n"
@@ -198,7 +282,7 @@ class GeminiClient:
             f"Tamamen Türkçe yaz."
         )
         payload = {"contents": [{"parts": [{"text": prompt}]}]}
-        ok, text = self.generate_content(api_key, payload, timeout=25)
+        ok, text = self.generate_content(api_key, payload, timeout=25, model_tier=model_tier)
         return text if ok else f"Analiz oluşturulamadı:\n{text}"
 
     def ask_assistant(
@@ -207,6 +291,8 @@ class GeminiClient:
         api_key: str,
         image_path: str = None,
         portfolio_context: str = None,
+        model_tier: str = "flash",
+        perspective: str = "balanced",
     ) -> str:
         """Conversational Plutus AI assistant enforcing Zero-Hallucination & image size safety."""
         if not self._is_valid_key(api_key):
@@ -219,6 +305,7 @@ class GeminiClient:
                 f"{portfolio_context}\n"
                 f"[END OF REAL-TIME DATA]\n"
             )
+        focus_line = self._perspective_instruction_tr(perspective)
         system_prompt = (
             "Your name is Plutus. You are an institutional financial AI assistant specializing in Borsa Istanbul (BIST), "
             "forex, precious metals (Gold/Silver), equities, and portfolio risk management. "
@@ -228,6 +315,7 @@ class GeminiClient:
             "explicitly state in Turkish that live data for that symbol is not currently loaded rather than guessing. "
             "If the user asks a non-financial question, politely state in Turkish that you only assist with finance. "
             "If an image is attached, analyze charts or tables strictly within a financial context. "
+            f"{focus_line} "
             "Always respond in clear, concise Turkish."
             + ctx_block
         )
@@ -252,6 +340,6 @@ class GeminiClient:
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": parts}],
         }
-        ok, text = self.generate_content(api_key, payload, timeout=25)
+        ok, text = self.generate_content(api_key, payload, timeout=25, model_tier=model_tier)
         return text
 

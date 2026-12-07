@@ -35,6 +35,246 @@ ACCENT_VIOLET = "#8B5CF6"
 MONO_FONT = "'JetBrains Mono', 'Consolas', 'Segoe UI Semibold', monospace"
 SANS_FONT = "'Segoe UI Variable Display', 'Segoe UI', 'Inter', sans-serif"
 
+DARK_THEME = {
+    "mode": "dark",
+    "bg_canvas": "#0B0E14",
+    "bg_sidebar": "#0E131D",
+    "bg_surface": "#121721",
+    "bg_card_top": "#141A27",
+    "bg_card_bot": "#101520",
+    "bg_elevated": "#18202C",
+    "bg_input": "#0B0E14",
+    "bg_footer": "#0D1119",
+    "row_hover": "#171E2B",
+    "border_hairline": "rgba(255, 255, 255, 0.08)",
+    "border_strong": "rgba(255, 255, 255, 0.12)",
+    "border_divider": "rgba(255, 255, 255, 0.06)",
+    "border_top_glow": "rgba(255, 255, 255, 0.14)",
+    "text_primary": "#F8FAFC",
+    "text_secondary": "#94A3B8",
+    "text_muted": "#64748B",
+    "accent_blue": "#0EA5E9",
+    "accent_cyan": "#38BDF8",
+    "accent_gold": "#FBBF24",
+    "accent_emerald": "#10B981",
+    "accent_crimson": "#EF4444",
+    "accent_violet": "#8B5CF6",
+    "scroll_track": "#0B0E14",
+    "scroll_handle": "#334155",
+    "scroll_hover": "#475569",
+    "ghost_bg": "#161C28",
+    "ghost_hover": "#1C2434",
+    "ghost_fg": "#E2E8F0",
+    "chart_bg": "#111622",
+    "chart_grid": "#1E2634",
+    "plotly_template": "plotly_dark",
+}
+
+LIGHT_THEME = {
+    "mode": "light",
+    "bg_canvas": "#F1F5F9",
+    "bg_sidebar": "#FFFFFF",
+    "bg_surface": "#FFFFFF",
+    "bg_card_top": "#FFFFFF",
+    "bg_card_bot": "#F8FAFC",
+    "bg_elevated": "#E2E8F0",
+    "bg_input": "#F8FAFC",
+    "bg_footer": "#F8FAFC",
+    "row_hover": "#F1F5F9",
+    "border_hairline": "#E2E8F0",
+    "border_strong": "#CBD5E1",
+    "border_divider": "#EDF2F7",
+    "border_top_glow": "#E2E8F0",
+    "text_primary": "#0F172A",
+    "text_secondary": "#475569",
+    "text_muted": "#64748B",
+    "accent_blue": "#0284C7",
+    "accent_cyan": "#0284C7",
+    "accent_gold": "#D97706",
+    "accent_emerald": "#059669",
+    "accent_crimson": "#DC2626",
+    "accent_violet": "#7C3AED",
+    "scroll_track": "#F1F5F9",
+    "scroll_handle": "#CBD5E1",
+    "scroll_hover": "#94A3B8",
+    "ghost_bg": "#F8FAFC",
+    "ghost_hover": "#E2E8F0",
+    "ghost_fg": "#1E293B",
+    "chart_bg": "#FFFFFF",
+    "chart_grid": "#E2E8F0",
+    "plotly_template": "plotly_white",
+}
+
+_ACTIVE_THEME_MODE = "dark"
+
+
+def set_active_theme(mode: str) -> dict:
+    """Sets process-wide active UI theme ('dark' or 'light') and returns its token palette."""
+    global _ACTIVE_THEME_MODE
+    _ACTIVE_THEME_MODE = "light" if str(mode or "").lower() == "light" else "dark"
+    return get_theme()
+
+
+def get_theme(mode: str = None) -> dict:
+    """Returns the token dictionary for `mode` (defaults to current active theme)."""
+    m = str(mode or _ACTIVE_THEME_MODE).lower()
+    return LIGHT_THEME if m == "light" else DARK_THEME
+
+
+def is_light_mode() -> bool:
+    return _ACTIVE_THEME_MODE == "light"
+
+
+def build_scrollbar_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QScrollBar:vertical {{
+        background: {t['scroll_track']}; width: 6px; border-radius: 3px; margin: 0px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {t['scroll_handle']}; min-height: 24px; border-radius: 3px;
+    }}
+    QScrollBar::handle:vertical:hover {{ background: {t['scroll_hover']}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; border: none; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+    QScrollBar:horizontal {{
+        background: {t['scroll_track']}; height: 6px; border-radius: 3px; margin: 0px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {t['scroll_handle']}; min-width: 24px; border-radius: 3px;
+    }}
+    QScrollBar::handle:horizontal:hover {{ background: {t['scroll_hover']}; }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; border: none; }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
+    """
+
+
+def build_scrollarea_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"QScrollArea {{ border: none; background: {t['bg_canvas']}; }} {build_scrollbar_qss(mode)}"
+
+
+def build_main_window_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QMainWindow {{
+        background-color: {t['bg_canvas']};
+        color: {t['text_primary']};
+        font-family: {SANS_FONT};
+    }}
+    QFrame#Card {{
+        background-color: {t['bg_surface']};
+        border-radius: 12px;
+        border: 1px solid {t['border_hairline']};
+        border-top: 1px solid {t['border_top_glow']};
+    }}
+    QComboBox {{
+        background-color: {t['bg_surface']};
+        color: {t['text_primary']};
+        border: 1px solid {t['border_strong']};
+        border-radius: 8px;
+        padding: 6px 14px;
+        min-width: 120px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QComboBox:hover {{
+        border-color: {t['accent_cyan']};
+        background-color: {t['bg_elevated']};
+    }}
+    QComboBox::drop-down {{ border: none; width: 24px; background: transparent; }}
+    QComboBox QAbstractItemView {{
+        background-color: {t['bg_surface']};
+        color: {t['text_primary']};
+        border: 1px solid {t['border_strong']};
+        outline: none;
+    }}
+    {build_scrollbar_qss(mode)}
+    """
+
+
+def build_dialog_frame_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QFrame#DialogShell {{
+        background-color: {t['bg_surface']};
+        border: 1px solid {t['border_strong']};
+        border-top: 1px solid {t['border_top_glow']};
+        border-radius: 14px;
+    }}
+    """
+
+
+def build_input_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QLineEdit, QSpinBox, QDoubleSpinBox {{
+        background-color: {t['bg_input']};
+        color: {t['text_primary']};
+        border: 1px solid {t['border_strong']};
+        border-radius: 8px;
+        padding: 9px 12px;
+        font-size: 13px;
+        font-weight: 600;
+    }}
+    QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+        border: 1px solid {t['accent_cyan']};
+    }}
+    QSpinBox::up-button, QSpinBox::down-button,
+    QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+        width: 0px;
+    }}
+    """
+
+
+def build_ghost_btn_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QPushButton {{
+        background: {t['ghost_bg']};
+        color: {t['ghost_fg']};
+        border: 1px solid {t['border_strong']};
+        border-radius: 8px;
+        padding: 7px 14px;
+        font-size: 12px;
+        font-weight: 700;
+    }}
+    QPushButton:hover {{
+        color: {t['text_primary']};
+        border-color: {t['accent_cyan']};
+        background: {t['ghost_hover']};
+    }}
+    """
+
+
+def build_menu_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QMenu {{
+        background-color: {t['bg_surface']};
+        color: {t['text_primary']};
+        border: 1px solid {t['border_strong']};
+        border-radius: 8px;
+        padding: 5px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QMenu::item {{
+        padding: 7px 16px;
+        border-radius: 6px;
+        background: transparent;
+    }}
+    QMenu::item:selected {{
+        background-color: rgba(14, 165, 233, 0.18);
+        color: {t['accent_cyan']};
+    }}
+    QMenu::separator {{
+        height: 1px;
+        background: {t['border_hairline']};
+        margin: 4px 8px;
+    }}
+    """
+
 TICKER_COLORS = [
     "#38BDF8", "#A78BFA", "#FBBF24", "#10B981", "#EF4444",
     "#06B6D4", "#EC4899", "#F97316", "#84CC16", "#14B8A6",
@@ -304,21 +544,21 @@ class _ComboItemDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option, index):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
+        t = get_theme()
 
         rect = option.rect
-        # Always paint opaque obsidian base to eliminate Windows scroll/hover ghosting
-        painter.fillRect(rect, QColor(BG_SURFACE))
+        painter.fillRect(rect, QColor(t["bg_surface"]))
 
         is_selected = bool(option.state & QStyle.State_Selected)
         is_hovered = bool(option.state & QStyle.State_MouseOver)
 
         pill = QRectF(rect.adjusted(5, 2, -5, -2))
         if is_selected:
-            painter.setBrush(QColor(14, 165, 233, 48))
-            painter.setPen(QPen(QColor(56, 189, 248, 128), 1.0))
+            painter.setBrush(QColor(14, 165, 233, 38 if is_light_mode() else 48))
+            painter.setPen(QPen(QColor(56, 189, 248, 138), 1.0))
             painter.drawRoundedRect(pill, 6.0, 6.0)
         elif is_hovered:
-            painter.setBrush(QColor(BG_ELEVATED))
+            painter.setBrush(QColor(t["bg_elevated"]))
             painter.setPen(Qt.NoPen)
             painter.drawRoundedRect(pill, 6.0, 6.0)
 
@@ -327,7 +567,7 @@ class _ComboItemDelegate(QStyledItemDelegate):
         font.setPointSizeF(9.5)
         font.setWeight(68 if is_selected else 55)
         painter.setFont(font)
-        painter.setPen(QColor(ACCENT_CYAN if is_selected else TEXT_PRIMARY))
+        painter.setPen(QColor(t["accent_cyan"] if is_selected else t["text_primary"]))
 
         text_rect = rect.adjusted(14, 0, -12, 0)
         elided = painter.fontMetrics().elidedText(text, Qt.ElideRight, max(20, text_rect.width()))
@@ -349,13 +589,20 @@ class _ObsidianComboView(QListView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setMouseTracking(True)
+        self.sync_theme_palette()
 
+    def sync_theme_palette(self):
+        t = get_theme()
         vp = self.viewport()
         vp.setAutoFillBackground(True)
         pal = vp.palette()
-        pal.setColor(QPalette.Base, QColor(BG_SURFACE))
-        pal.setColor(QPalette.Window, QColor(BG_SURFACE))
+        pal.setColor(QPalette.Base, QColor(t["bg_surface"]))
+        pal.setColor(QPalette.Window, QColor(t["bg_surface"]))
         vp.setPalette(pal)
+
+    def showEvent(self, event):
+        self.sync_theme_palette()
+        super().showEvent(event)
 
     def scrollContentsBy(self, dx: int, dy: int):
         super().scrollContentsBy(dx, dy)
@@ -367,27 +614,32 @@ class _ObsidianComboView(QListView):
 
 
 def apply_combo_view(combo):
-    """Applies obsidian plutus-ui-craft styling with guaranteed uniform row geometry & clean scrolling."""
-    view = _ObsidianComboView()
-    view.setItemDelegate(_ComboItemDelegate(row_height=34, parent=view))
+    """Applies theme-aware plutus-ui-craft styling with guaranteed uniform row geometry & clean scrolling."""
+    t = get_theme()
+    view = combo.view()
+    if not isinstance(view, _ObsidianComboView):
+        view = _ObsidianComboView()
+        view.setItemDelegate(_ComboItemDelegate(row_height=34, parent=view))
+        combo.setView(view)
+    else:
+        view.sync_theme_palette()
     view.setStyleSheet(
         f"""
         QListView {{
-            background-color: {BG_SURFACE};
-            color: {TEXT_PRIMARY};
-            border: 1px solid rgba(255, 255, 255, 0.14);
+            background-color: {t['bg_surface']};
+            color: {t['text_primary']};
+            border: 1px solid {t['border_strong']};
             outline: none;
             padding: 4px 0px;
         }}
-        {SCROLLBAR_QSS}
+        {build_scrollbar_qss()}
         """
     )
-    combo.setView(view)
     combo.setMaxVisibleItems(10)
     container = combo.view().parentWidget()
     if container:
         container.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         container.setAttribute(Qt.WA_TranslucentBackground, False)
-        container.setStyleSheet(f"background-color: {BG_SURFACE}; border: none;")
+        container.setStyleSheet(f"background-color: {t['bg_surface']}; border: none;")
 
 

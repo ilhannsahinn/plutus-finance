@@ -289,6 +289,106 @@ class SQLiteManager:
                 self.logger.error(f"delete_user error ({clean_user}): {e}")
                 return False, f"Profil silinirken hata oluştu: {e}"
 
+    def change_password(self, user_id: int, current_password: str, new_password: str) -> tuple:
+        """
+        Verifies current_password against PBKDF2-HMAC (or legacy SHA-256) and updates to a fresh salted
+        PBKDF2-HMAC hash. Returns (ok: bool, turkish_message: str).
+        """
+        uid = int(user_id or 0)
+        if uid <= 0:
+            return False, "Aktif kullanıcı oturumu bulunamadı."
+        if not current_password:
+            return False, "Lütfen mevcut şifrenizi girin."
+        clean_new = (new_password or "").strip()
+        if len(clean_new) < 4:
+            return False, "Yeni şifre en az 4 karakter olmalıdır."
+        with _DB_LOCK:
+            try:
+                with self._connect() as conn:
+                    row = conn.execute(
+                        "SELECT password_hash FROM users WHERE id = ?",
+                        (uid,),
+                    ).fetchone()
+                    if not row:
+                        return False, "Kullanıcı hesabı bulunamadı."
+                    valid, _ = self.verify_password(current_password, row[0])
+                    if not valid:
+                        return False, "Mevcut şifreniz hatalı."
+                    conn.execute(
+                        "UPDATE users SET password_hash = ? WHERE id = ?",
+                        (self.hash_password(new_password), uid),
+                    )
+                return True, "Hesap şifreniz başarıyla güncellendi."
+            except Exception as e:
+                self.logger.error(f"change_password error (uid={uid}): {e}")
+                return False, f"Şifre güncellenirken hata oluştu: {e}"
+
+    def export_user_history_snapshot(self, user_id: int) -> dict:
+        """Exports per-user daily_portfolio_value and portfolio_history rows safely for .zip backup."""
+        uid = int(user_id or 0)
+        if uid <= 0 or not os.path.exists(self.db_path):
+            return {"daily_values": [], "intraday_history": []}
+        try:
+            with self._connect() as conn:
+                d_rows = conn.execute(
+                    "SELECT date, total_value, updated_at FROM daily_portfolio_value WHERE user_id = ? ORDER BY date ASC",
+                    (uid,),
+                ).fetchall()
+                p_rows = conn.execute(
+                    "SELECT timestamp, total_value, annual_dividend FROM portfolio_history WHERE user_id = ? ORDER BY id ASC",
+                    (uid,),
+                ).fetchall()
+            return {
+                "daily_values": [
+                    {"date": str(r[0]), "total_value": float(r[1]), "updated_at": str(r[2] or "")}
+                    for r in d_rows
+                    if r[0] and r[1] is not None
+                ],
+                "intraday_history": [
+                    {"timestamp": str(r[0] or ""), "total_value": float(r[1]), "annual_dividend": float(r[2] or 0.0)}
+                    for r in p_rows
+                    if r[1] is not None
+                ],
+            }
+        except Exception as e:
+            self.logger.error(f"export_user_history_snapshot error (uid={uid}): {e}")
+            return {"daily_values": [], "intraday_history": []}
+
+    def import_user_history_snapshot(self, user_id: int, snapshot: dict) -> int:
+        """Transactionally restores per-user daily_portfolio_value rows from a backup snapshot."""
+        uid = int(user_id or 0)
+        if uid <= 0 or not isinstance(snapshot, dict):
+            return 0
+        daily_rows = snapshot.get("daily_values") or []
+        if not isinstance(daily_rows, list) or not daily_rows:
+            return 0
+        with _DB_LOCK:
+            try:
+                restored = 0
+                with self._connect() as conn:
+                    for item in daily_rows:
+                        if not isinstance(item, dict):
+                            continue
+                        dt = str(item.get("date", "") or "").strip()[:10]
+                        val = item.get("total_value")
+                        if not dt or val is None:
+                            continue
+                        conn.execute(
+                            """
+                            INSERT INTO daily_portfolio_value (user_id, date, total_value, updated_at)
+                            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                            ON CONFLICT(user_id, date) DO UPDATE SET
+                                total_value = excluded.total_value,
+                                updated_at = CURRENT_TIMESTAMP
+                            """,
+                            (uid, dt, float(val)),
+                        )
+                        restored += 1
+                return restored
+            except Exception as e:
+                self.logger.error(f"import_user_history_snapshot error (uid={uid}): {e}")
+                return 0
+
     def get_user_creation_date(self, user_id: int):
         """Returns the user's registration date (YYYY-MM-DD) or None."""
         try:

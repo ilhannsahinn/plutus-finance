@@ -22,8 +22,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from core.paths import get_logger
-from ui.config import APP_DATA_DIR, USD_DENOMINATED_SYMBOLS, load_app_data
-from ui.theme import BG_CANVAS, BG_SURFACE, MONO_FONT
+from ui.config import APP_DATA_DIR, USD_DENOMINATED_SYMBOLS, get_user_settings, load_app_data
+from ui.theme import BG_CANVAS, BG_SURFACE, MONO_FONT, get_theme, is_light_mode
 from ui.widgets import FramelessDialogBase
 from ui.workers import ChartDataWorker
 
@@ -75,15 +75,17 @@ class ChartDialog(FramelessDialogBase):
 
     def __init__(self, engine, ticker: str, parent=None):
         super().__init__(parent=parent, width=1100, height=720, fixed=False)
+        t = get_theme()
+        cfg = get_user_settings()
         # Disable translucent window attribute for Chromium QWebEngineView compositing stability on Windows
         self.setAttribute(Qt.WA_TranslucentBackground, False)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.setStyleSheet(f"QDialog {{ background: {BG_CANVAS}; }}")
+        self.setStyleSheet(f"QDialog {{ background: {t['bg_canvas']}; }}")
         self.shell.setStyleSheet(
             f"""
             QFrame#DialogShell {{
-                background-color: {BG_CANVAS};
-                border: 1px solid rgba(255, 255, 255, 0.14);
+                background-color: {t['bg_canvas']};
+                border: 1px solid {t['border_strong']};
                 border-radius: 0px;
             }}
             """
@@ -93,8 +95,8 @@ class ChartDialog(FramelessDialogBase):
         self.clean_ticker = ticker.replace(".IS", "")
         self.is_usd_commodity = ticker.upper() in USD_DENOMINATED_SYMBOLS
         self.unit_label = "USD/ons" if self.is_usd_commodity else "TL"
-        self.current_period = "1y"
-        self.chart_mode = "candlestick"
+        self.current_period = cfg.get("default_chart_period", "1y")
+        self.chart_mode = cfg.get("default_chart_mode", "candlestick")
         self.last_chart_data = None
         self._request_seq = 0
 
@@ -126,9 +128,9 @@ class ChartDialog(FramelessDialogBase):
         header.setStyleSheet(
             f"""
             QFrame {{
-                background-color: {BG_SURFACE};
+                background-color: {t['bg_surface']};
                 border: none;
-                border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                border-bottom: 1px solid {t['border_hairline']};
             }}
             """
         )
@@ -140,14 +142,14 @@ class ChartDialog(FramelessDialogBase):
         badge.setFixedHeight(28)
         badge.setAlignment(Qt.AlignCenter)
         badge.setStyleSheet(
-            f"background: rgba(56, 189, 248, 0.14); color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.35); "
+            f"background: rgba(56, 189, 248, 0.14); color: {t['accent_cyan']}; border: 1px solid rgba(56, 189, 248, 0.35); "
             f"border-radius: 7px; padding: 0 12px; font-family: {MONO_FONT}; font-size: 12.5px; font-weight: 800;"
         )
         h_lay.addWidget(badge)
 
         self.lbl_price_summary = QLabel("Veriler yükleniyor...")
         self.lbl_price_summary.setStyleSheet(
-            f"color: #F8FAFC; font-family: {MONO_FONT}; font-size: 12px; font-weight: 600; border: none; background: transparent;"
+            f"color: {t['text_primary']}; font-family: {MONO_FONT}; font-size: 12px; font-weight: 600; border: none; background: transparent;"
         )
         h_lay.addWidget(self.lbl_price_summary)
 
@@ -167,7 +169,7 @@ class ChartDialog(FramelessDialogBase):
             h_lay.addWidget(b)
 
         sep = QLabel("|")
-        sep.setStyleSheet("color: rgba(255,255,255,0.12); font-size: 15px; border: none; background: transparent;")
+        sep.setStyleSheet(f"color: {t['border_strong']}; font-size: 15px; border: none; background: transparent;")
         h_lay.addWidget(sep)
 
         self.period_buttons = {}
@@ -184,9 +186,9 @@ class ChartDialog(FramelessDialogBase):
         btn_ext.setCursor(Qt.PointingHandCursor)
         btn_ext.setFixedSize(30, 28)
         btn_ext.setStyleSheet(
-            "QPushButton { background: rgba(255,255,255,0.05); color: #94A3B8; border: 1px solid rgba(255,255,255,0.08); "
+            f"QPushButton {{ background: {t['ghost_bg']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
             "border-radius: 6px; font-size: 13px; font-weight: bold; } "
-            "QPushButton:hover { background: rgba(56,189,248,0.20); color: #38BDF8; }"
+            f"QPushButton:hover {{ background: rgba(56,189,248,0.20); color: {t['accent_cyan']}; }}"
         )
         btn_ext.clicked.connect(self._open_in_browser)
         h_lay.addWidget(btn_ext)
@@ -196,7 +198,7 @@ class ChartDialog(FramelessDialogBase):
         btn_close.setCursor(Qt.PointingHandCursor)
         btn_close.setFixedSize(30, 28)
         btn_close.setStyleSheet(
-            "QPushButton { background: transparent; color: #94A3B8; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; } "
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; }} "
             "QPushButton:hover { background: #EF4444; color: #FFFFFF; }"
         )
         btn_close.clicked.connect(self.reject)
@@ -206,8 +208,8 @@ class ChartDialog(FramelessDialogBase):
 
         # ── Zero-White-Flash WebEngineView ──
         self.web = QWebEngineView(self.shell)
-        self.web.page().setBackgroundColor(QColor(BG_CANVAS))
-        self.web.setStyleSheet(f"background: {BG_CANVAS}; border: none; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px;")
+        self.web.page().setBackgroundColor(QColor(t["bg_canvas"]))
+        self.web.setStyleSheet(f"background: {t['bg_canvas']}; border: none; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px;")
         self.body_layout.addWidget(self.web, 1)
 
         self._update_button_styles()
@@ -217,14 +219,15 @@ class ChartDialog(FramelessDialogBase):
         self._load_period(self.current_period)
 
     def _update_button_styles(self):
+        t = get_theme()
         active_qss = (
-            "QPushButton { background: #0EA5E9; color: #FFFFFF; border: 1px solid #38BDF8; "
+            f"QPushButton {{ background: {t['accent_blue']}; color: #FFFFFF; border: 1px solid {t['accent_cyan']}; "
             "border-radius: 6px; padding: 0 10px; font-size: 11px; font-weight: 700; }"
         )
         idle_qss = (
-            "QPushButton { background: #18202C; color: #94A3B8; border: 1px solid rgba(255,255,255,0.07); "
+            f"QPushButton {{ background: {t['ghost_bg']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
             "border-radius: 6px; padding: 0 10px; font-size: 11px; font-weight: 600; } "
-            "QPushButton:hover { background: #1E293B; color: #F8FAFC; }"
+            f"QPushButton:hover {{ background: {t['ghost_hover']}; color: {t['text_primary']}; }}"
         )
         self.btn_mode_candle.setStyleSheet(active_qss if self.chart_mode == "candlestick" else idle_qss)
         self.btn_mode_area.setStyleSheet(active_qss if self.chart_mode == "area" else idle_qss)
@@ -232,17 +235,18 @@ class ChartDialog(FramelessDialogBase):
             btn.setStyleSheet(active_qss if p_code == self.current_period else idle_qss)
 
     def _show_loading_html(self):
+        t = get_theme()
         html_doc = f"""
         <!DOCTYPE html>
         <html>
         <head><meta charset="utf-8"></head>
-        <body style="background:{BG_CANVAS}; color:#94A3B8; font-family:'Segoe UI',sans-serif;
+        <body style="background:{t['bg_canvas']}; color:{t['text_secondary']}; font-family:'Segoe UI',sans-serif;
                      display:flex; flex-direction:column; align-items:center; justify-content:center;
                      height:92vh; margin:0;">
-            <div style="font-size:15px; font-weight:600; color:#38BDF8; letter-spacing:1px;">
-                ⏳ {self.clean_ticker} Piyasa & Teknik İndikatör Verileri Hazırlanıyor...
+            <div style="font-size:15px; font-weight:600; color:{t['accent_cyan']}; letter-spacing:1px;">
+                {self.clean_ticker} Piyasa & Teknik İndikatör Verileri Hazırlanıyor...
             </div>
-            <div style="font-size:12px; color:#64748B; margin-top:8px;">
+            <div style="font-size:12px; color:{t['text_muted']}; margin-top:8px;">
                 OHLCV • SMA 20 • SMA 50 • RSI (14) • Portföy Maliyet Analizi
             </div>
         </body>
@@ -365,35 +369,40 @@ class ChartDialog(FramelessDialogBase):
             fig.add_hline(y=70, line_dash="dot", line_color="rgba(239, 68, 68, 0.45)", row=2, col=1)
             fig.add_hline(y=30, line_dash="dot", line_color="rgba(16, 185, 129, 0.45)", row=2, col=1)
 
+            t = get_theme()
+            light = is_light_mode()
+            grid_rgba = "rgba(15, 23, 42, 0.08)" if light else "rgba(255, 255, 255, 0.05)"
+            leg_bg = "rgba(255, 255, 255, 0.88)" if light else "rgba(18, 23, 33, 0.85)"
+            leg_bd = "#E2E8F0" if light else "rgba(255,255,255,0.07)"
             fig.update_layout(
-                template="plotly_dark",
+                template=t["plotly_template"],
                 autosize=True,
                 xaxis_rangeslider_visible=False,
-                paper_bgcolor=BG_CANVAS,
-                plot_bgcolor=BG_CANVAS,
+                paper_bgcolor=t["bg_canvas"],
+                plot_bgcolor=t["bg_canvas"],
                 margin=dict(l=52, r=20, t=26, b=28),
-                font=dict(family="JetBrains Mono, Consolas, Segoe UI", size=11, color="#94A3B8"),
+                font=dict(family="JetBrains Mono, Consolas, Segoe UI", size=11, color=t["text_secondary"]),
                 hovermode="x unified",
                 legend=dict(
                     orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0,
-                    bgcolor="rgba(18, 23, 33, 0.85)", bordercolor="rgba(255,255,255,0.07)", borderwidth=1,
+                    bgcolor=leg_bg, bordercolor=leg_bd, borderwidth=1,
                 ),
             )
-            fig.update_xaxes(gridcolor="rgba(255, 255, 255, 0.05)", zeroline=False)
-            fig.update_yaxes(gridcolor="rgba(255, 255, 255, 0.05)", zeroline=False)
+            fig.update_xaxes(gridcolor=grid_rgba, zeroline=False)
+            fig.update_yaxes(gridcolor=grid_rgba, zeroline=False)
             fig.update_yaxes(title_text=f"Fiyat ({self.unit_label})", row=1, col=1)
             fig.update_yaxes(title_text="RSI", range=[0, 100], row=2, col=1)
 
-            # Inline plotly.js + Chrome 83 (:focus-visible / ES2021) polyfill works 100% offline in PyQt5 WebEngine
+            polyfill = _CHROME83_PLOTLY_POLYFILL.replace("#0B0E14", t["bg_canvas"])
             html_str = fig.to_html(
                 include_plotlyjs="inline",
                 full_html=True,
                 config={"displayModeBar": False, "responsive": True},
             )
             if "<head>" in html_str:
-                html_str = html_str.replace("<head>", "<head>\n" + _CHROME83_PLOTLY_POLYFILL, 1)
+                html_str = html_str.replace("<head>", "<head>\n" + polyfill, 1)
             else:
-                html_str = _CHROME83_PLOTLY_POLYFILL + html_str
+                html_str = polyfill + html_str
             with open(self._chart_html_path, "w", encoding="utf-8") as fh:
                 fh.write(html_str)
             self.web.load(QUrl.fromLocalFile(self._chart_html_path))

@@ -51,6 +51,8 @@ from ui.theme import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
     apply_combo_view,
+    build_input_qss,
+    get_theme,
 )
 from ui.widgets import FramelessDialogBase
 from ui.workers import DividendFetcherThread, QuickPriceWorker
@@ -62,9 +64,12 @@ class AddStockDialog(FramelessDialogBase):
     def __init__(self, engine, parent=None):
         super().__init__(parent=parent, width=410, height=470, fixed=True)
         self.engine = engine
-        self.body_layout.addLayout(self._build_header("➕  PORTFÖYE HİSSE EKLE"))
+        t = get_theme()
+        lbl_qss = f"color: {t['text_secondary']}; font-weight: 700; font-size: 12px; border: none; background: transparent;"
+        inp_qss = build_input_qss()
+        self.body_layout.addLayout(self._build_header("PORTFÖYE HİSSE EKLE", accent=t["accent_cyan"]))
 
-        self.body_layout.addWidget(QLabel("Hisse Kodu:", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Hisse Kodu:", styleSheet=lbl_qss))
         self.combo_ticker = QComboBox()
         self.combo_ticker.addItems(["Seçiniz..."] + BIST100_TICKERS)
         apply_combo_view(self.combo_ticker)
@@ -73,27 +78,27 @@ class AddStockDialog(FramelessDialogBase):
 
         self.lbl_current_price = QLabel("Fiyat: Hisse seçiniz...")
         self.lbl_current_price.setStyleSheet(
-            f"color: {ACCENT_EMERALD}; font-weight: 700; font-size: 12px; font-family: {MONO_FONT}; border: none; background: transparent;"
+            f"color: {t['accent_emerald']}; font-weight: 700; font-size: 12px; font-family: {MONO_FONT}; border: none; background: transparent;"
         )
         self.body_layout.addWidget(self.lbl_current_price)
 
-        self.body_layout.addWidget(QLabel("Lot Miktarı:", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Lot Miktarı:", styleSheet=lbl_qss))
         self.spin_lot = QSpinBox()
         self.spin_lot.setRange(1, 10_000_000)
         self.spin_lot.setValue(1)
-        self.spin_lot.setStyleSheet(INPUT_QSS)
+        self.spin_lot.setStyleSheet(inp_qss)
         self.body_layout.addWidget(self.spin_lot)
 
-        self.body_layout.addWidget(QLabel("Ortalama Maliyet (TL):", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Ortalama Maliyet (TL):", styleSheet=lbl_qss))
         self.spin_cost = QDoubleSpinBox()
         self.spin_cost.setRange(0.01, 1_000_000.0)
         self.spin_cost.setValue(10.0)
         self.spin_cost.setDecimals(2)
-        self.spin_cost.setStyleSheet(INPUT_QSS)
+        self.spin_cost.setStyleSheet(inp_qss)
         self.body_layout.addWidget(self.spin_cost)
 
         self.lbl_err = QLabel("")
-        self.lbl_err.setStyleSheet("color: #EF4444; font-size: 11px; font-weight: 600; border: none; background: transparent;")
+        self.lbl_err.setStyleSheet(f"color: {t['accent_crimson']}; font-size: 11px; font-weight: 600; border: none; background: transparent;")
         self.lbl_err.setVisible(False)
         self.body_layout.addWidget(self.lbl_err)
 
@@ -129,7 +134,7 @@ class AddStockDialog(FramelessDialogBase):
     def _validate_and_accept(self):
         ticker = self.combo_ticker.currentText().strip()
         if not ticker or "seçiniz" in ticker.lower():
-            self.lbl_err.setText("⚠ Lütfen geçerli bir BIST hisse kodu seçin.")
+            self.lbl_err.setText("Lütfen geçerli bir BIST hisse kodu seçin.")
             self.lbl_err.setVisible(True)
             return
         self.accept()
@@ -146,33 +151,36 @@ class EditStockDialog(FramelessDialogBase):
         self.current_cost = float(current_cost)
         self.final_lot = self.current_lot
         self.final_avg = self.current_cost
+        t = get_theme()
+        lbl_qss = f"color: {t['text_secondary']}; font-weight: 700; font-size: 12px; border: none; background: transparent;"
+        inp_qss = build_input_qss()
 
         clean = ticker.replace(".IS", "")
-        self.body_layout.addLayout(self._build_header(f"✏️  {clean} DÜZENLE"))
+        self.body_layout.addLayout(self._build_header(f"{clean} DÜZENLE", accent=t["accent_cyan"]))
 
         lbl_current = QLabel(f"<b>Mevcut:</b> {self.current_lot:,} Lot @ {self.current_cost:,.2f} TL")
         lbl_current.setStyleSheet(
-            f"color: #CBD5E1; font-size: 13px; font-family: {MONO_FONT}; border: none; background: transparent;"
+            f"color: {t['text_primary']}; font-size: 13px; font-family: {MONO_FONT}; border: none; background: transparent;"
         )
         self.body_layout.addWidget(lbl_current)
 
-        self.body_layout.addWidget(QLabel("Yeni Alınan Lot:", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Yeni Alınan Lot:", styleSheet=lbl_qss))
         self.spin_new_lot = QSpinBox()
         self.spin_new_lot.setRange(0, 10_000_000)
-        self.spin_new_lot.setStyleSheet(INPUT_QSS)
+        self.spin_new_lot.setStyleSheet(inp_qss)
         self.body_layout.addWidget(self.spin_new_lot)
 
-        self.body_layout.addWidget(QLabel("Alış Fiyatı (TL):", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Alış Fiyatı (TL):", styleSheet=lbl_qss))
         self.spin_new_price = QDoubleSpinBox()
         self.spin_new_price.setRange(0.01, 1_000_000.0)
         self.spin_new_price.setDecimals(2)
         self.spin_new_price.setValue(max(0.01, self.current_cost))
-        self.spin_new_price.setStyleSheet(INPUT_QSS)
+        self.spin_new_price.setStyleSheet(inp_qss)
         self.body_layout.addWidget(self.spin_new_price)
 
         self.lbl_result = QLabel(f"Yeni Ortalama: {self.current_cost:,.2f} TL")
         self.lbl_result.setStyleSheet(
-            f"color: {ACCENT_CYAN}; font-weight: 800; font-size: 14px; font-family: {MONO_FONT}; margin-top: 6px; border: none; background: transparent;"
+            f"color: {t['accent_cyan']}; font-weight: 800; font-size: 14px; font-family: {MONO_FONT}; margin-top: 6px; border: none; background: transparent;"
         )
         self.body_layout.addWidget(self.lbl_result)
 
@@ -219,24 +227,26 @@ class AddAssetDialog(FramelessDialogBase):
 
     def __init__(self, parent=None):
         super().__init__(parent=parent, width=390, height=340, fixed=True)
-        self.body_layout.addLayout(self._build_header("💱  VARLIK EKLE"))
+        t = get_theme()
+        lbl_qss = f"color: {t['text_secondary']}; font-weight: 700; font-size: 12px; border: none; background: transparent;"
+        self.body_layout.addLayout(self._build_header("VARLIK EKLE", accent=t["accent_cyan"]))
 
-        self.body_layout.addWidget(QLabel("Varlık Türü:", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Varlık Türü:", styleSheet=lbl_qss))
         self.combo = QComboBox()
         self.combo.addItems(ASSET_TYPES)
         apply_combo_view(self.combo)
         self.body_layout.addWidget(self.combo)
 
-        self.body_layout.addWidget(QLabel("Miktar (Adet / Gram):", styleSheet="color: #CBD5E1; font-weight: 700; font-size: 12px; border: none; background: transparent;"))
+        self.body_layout.addWidget(QLabel("Miktar (Adet / Gram):", styleSheet=lbl_qss))
         self.spin = QDoubleSpinBox()
         self.spin.setRange(0.01, 10_000_000.0)
         self.spin.setValue(1.0)
         self.spin.setDecimals(2)
-        self.spin.setStyleSheet(INPUT_QSS)
+        self.spin.setStyleSheet(build_input_qss())
         self.body_layout.addWidget(self.spin)
 
         self.lbl_err = QLabel("")
-        self.lbl_err.setStyleSheet("color: #EF4444; font-size: 11px; font-weight: 600; border: none; background: transparent;")
+        self.lbl_err.setStyleSheet(f"color: {t['accent_crimson']}; font-size: 11px; font-weight: 600; border: none; background: transparent;")
         self.lbl_err.setVisible(False)
         self.body_layout.addWidget(self.lbl_err)
 
@@ -1365,6 +1375,7 @@ class CommandPaletteDialog(FramelessDialogBase):
         q = (query or "").strip().upper()
 
         commands = [
+            ("settings", "Uygulama Ayarlarını Aç (Ctrl+,)", "Ayarlar", ACCENT_CYAN, "Renk modu (Karanlık / Aydınlık), Plutus AI, canlı veri akışı, yedekleme ve güvenlik ayarlarını yönet.", ("cmd", "open_settings")),
             ("camera", "Görselden Portföy Aktar (AI OCR)", "AI OCR", "#C4B5FD", "Ekran görüntüsünden hisse, lot ve maliyetleri Gemini Vision ile otomatik çıkar.", ("cmd", "import_screenshot")),
             ("plus", "Portföye Yeni Hisse Ekle", "Ekle", ACCENT_CYAN, "BIST100 listesinden yeni bir hisse pozisyonu ekle.", ("cmd", "add_stock")),
             ("wallet", "Altın veya Döviz Varlığı Ekle", "Varlık", ACCENT_GOLD, "Dolar, Euro veya altın/gümüş varlıklarını portföyüne dahil et.", ("cmd", "add_asset")),

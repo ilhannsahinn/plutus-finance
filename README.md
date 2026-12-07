@@ -1,57 +1,67 @@
-# Plutus - Kişisel Portföy ve Yatırım Takip Sistemi / Personal Portfolio & Investment Tracking System 📈🤖
+# Plutus — Masaüstü Portföy & Yatırım Terminali / Desktop Portfolio & Finance Terminal 📈🤖
 
-[TR] Plutus, bireysel yatırımcılar için tasarlanmış, şık, modern ve iş parçacığı (thread) güvenli bir Python masaüstü uygulamasıdır. Portföy takibi, kâr/zarar analizi, BIST100 temettü tahminleri, makine öğrenimi tabanlı canlı haber akışı ve **Google Gemini AI destekli finansal asistan** özelliklerine sahiptir.
+**[TR]** **Plutus**, bireysel yatırımcılar için Python ve PyQt5 ile geliştirilmiş, **Obsidian Minimalist Ledger** tasarım diline sahip, çoklu iş parçacıklı (thread-safe) ve **%100 yerel** çalışan modern bir masaüstü finans terminalidir. BIST100 hisse portföyü, döviz ve değerli maden takibi, performans analizi, BIST100 temettü takvimi, canlı haber akışı, **Google Gemini AI finansal asistan**, **OCR ekran görüntüsü aktarımı** ve **PDF portföy raporlama** özelliklerini tek ekranda birleştirir.
 
-[EN] Plutus is a sleek, modern, and thread-safe Python desktop application designed for individual investors. It features portfolio tracking, profit/loss analysis, BIST100 dividend forecasts, machine learning-based live news feeds, and a **Google Gemini AI-powered financial assistant**.
+**[EN]** **Plutus** is a sleek, thread-safe, and **100% local** Python/PyQt5 desktop finance terminal built with an **Obsidian Minimalist Ledger** design system. It combines BIST100 portfolio tracking, FX & precious metals monitoring, historical performance analytics, BIST100 dividend forecasting, live news feeds, a **Google Gemini AI financial assistant**, **OCR screenshot portfolio import**, and **one-click PDF reporting**.
+
+---
+
+## Ekran Görüntüleri / Screenshots 🖼️
+
+![Plutus Portföy Görünümü](assets/screenshots/portfolio.png)
+
+| Performans Analizi | Plutus AI Asistan | Temettü & Pasif Gelir |
+| :---: | :---: | :---: |
+| ![Performans](assets/screenshots/performance.png) | ![Plutus AI](assets/screenshots/ai_assistant.png) | ![Temettü](assets/screenshots/dividends.png) |
+
+---
+
+## Öne Çıkan Özellikler / Key Features ✨
+
+- **Obsidian Minimalist Ledger Arayüzü (Koyu & Açık Tema)**
+  - Çerçevesiz modern masaüstü deneyimi, koyu/açık tema geçişi, `Ctrl+K` hızlı komut paleti ve tek tuşla `Ctrl+H` gizlilik modu (bakiye maskeleme).
+- **Canlı Fiyat Akışı & Çoklu Para Birimi (`TRY` / `USD` / `ALTIN`)**
+  - WebSocket canlı fiyat akışı ve kademeli arka plan güncelleme mekanizması ile arayüzü dondurmadan BIST100, döviz ve değerli maden takibi; `Decimal` tabanlı hassas finansal hesaplama.
+- **Performans & Büyüme Analizi**
+  - Maliyet çizgisi, zirve takibi, kârda pozisyon oranı, günün lider/dip hisseleri ve `1A / 3A / 1Y / TÜM` dönem filtreli etkileşimli büyüme grafiği (Matplotlib & Plotly mum grafikleri).
+- **Google Gemini AI Asistan & OCR Ekran Görüntüsü Aktarımı**
+  - Portföy verilerinizi bağlam olarak okuyan yerleşik sohbet çekmecesi, tek tıkla hisse bazlı AI analizi ve aracı kurum ekran görüntüsünden otomatik portföy içe aktarma (OCR).
+- **BIST100 Temettü Takvimi & Pasif Gelir Planlama**
+  - Açıklanan ve tahmini temettü tarihleriyle yıllık/aylık ortalama pasif gelir ve aylık dağılım kartları.
+- **Tek Tık PDF Portföy Raporu & Ayarlar Merkezi**
+  - Özelleştirilebilir rapor başlığı, otomatik yedekleme/geri yükleme ve kullanıcı tercihleri yönetimi.
+- **%100 Yerel & Güvenli Mimari**
+  - Verileriniz hiçbir sunucuya gönderilmez; SHA-256 şifrelemeli yerel `SQLite3` veritabanı ve yerel JSON profil depolama kullanılır.
 
 ---
 
 ## Kurulum / Installation 🛠️
 
 1. **Python 3.10+** yüklü olduğundan emin olun. / Ensure **Python 3.10+** is installed.
-2. Projeyi bilgisayarınıza indirin veya kopyalayın. / Download or clone the project.
-3. Bağımlılıkları yükleyin: / Install dependencies:
+2. Depoyu klonlayın / Clone the repository:
+   ```bash
+   git clone https://github.com/ilhannsahinn/plutus-finance.git
+   cd plutus-finance
+   ```
+3. Bağımlılıkları yükleyin / Install dependencies:
    ```bash
    pip install -r requirements.txt
    ```
-4. Çalıştırın: / Run:
+4. Uygulamayı başlatın / Run the application:
    ```bash
    python main_gui.py
    ```
 
-## Özellikler / Features ✨
-- **Modern Masaüstü Deneyimi / Modern Desktop Experience**: 
-  - [TR] Çerçevesiz, modern "Glassmorphism" pencereler, akıcı animasyonlar (PyQt5 `QPropertyAnimation`) ve özel tasarım DropShadow efektleri.
-  - [EN] Frameless, modern "Glassmorphism" windows, smooth animations (PyQt5 `QPropertyAnimation`), and custom-designed DropShadow effects.
-
-- **Canlı Bakiye ve Fiyatlar / Live Balance & Prices**: 
-  - [TR] YFinance ve çeşitli finansal API'ler aracılığıyla BIST100 hisseleri, döviz kurları ve değerli metallerin UI'ı dondurmadan (Multithreading) gerçek zamanlı çekilmesi.
-  - [EN] Real-time fetching of BIST100 stocks, exchange rates, and precious metals via YFinance and various financial APIs without freezing the UI (Multithreading).
-
-- **Teknik Grafikler / Technical Charts (Matplotlib & Plotly)**: 
-  - [TR] Matplotlib kullanarak üzerine gelindiğinde detay gösteren portföy büyüme görselleştirmesi; detaylı hisse analizi için etkileşimli Plotly mum grafikleri.
-  - [EN] Portfolio growth visualization with hover details using Matplotlib; interactive Plotly candlestick charts for detailed stock analysis.
-
-- **Gelişmiş BIST100 Temettü Modülü / Advanced BIST100 Dividend Module**: 
-  - [TR] Yahoo Finance verilerini işleyerek "Açıklanan" ve "Tahmini" gelecek temettü tarihlerini hesaplar.
-  - [EN] Processes Yahoo Finance data to calculate "Announced" and "Estimated" future dividend dates.
-
-- **Gemini AI Finansal Asistan / Gemini AI Financial Assistant**: 
-  - [TR] Entegre ekran görüntüsü/görüntü analizi yeteneğine sahip modern sohbet sistemi.
-  - [EN] Modern chat system with integrated screenshot/image analysis capabilities.
-
-- **Güvenli ve Yerel / Secure & Local**: 
-  - [TR] SHA-256 şifrelemeli `SQLite3` kullanarak güvenli yerel depolama. Verileriniz asla sunucuya yüklenmez.
-  - [EN] Secure local storage using `SQLite3` with SHA-256 password hashing. Your data is never uploaded to a server.
-
 ---
 
 ## API Anahtarları / API Keys 🔑
-[TR] Gemini AI özelliğini kullanmak için [Google AI Studio](https://aistudio.google.com/) üzerinden aldığınız API anahtarını uygulama içine girmeniz yeterlidir.
-[EN] To use the Gemini AI feature, simply enter your API key from [Google AI Studio](https://aistudio.google.com/) into the application.
+
+- **[TR]** Plutus AI ve OCR özelliklerini kullanmak için [Google AI Studio](https://aistudio.google.com/) üzerinden alacağınız ücretsiz Gemini API anahtarını uygulama içindeki **Ayarlar** bölümünden kaydetmeniz yeterlidir. Anahtarınız yalnızca bilgisayarınızda saklanır.
+- **[EN]** To enable Plutus AI and OCR import, add your Gemini API key from [Google AI Studio](https://aistudio.google.com/) inside the app's **Settings** page. Your key stays strictly local.
 
 ---
 
 ## Feragatname / Disclaimer
-[TR] *Bu proje finansal danışmanlık verme amacı taşımamaktadır. Lütfen yatırım kararları vermeden önce kendi araştırmanızı yapın.*
-[EN] *This project is not intended to provide financial advice. Please do your own research before making investment decisions.*
+
+- **[TR]** *Bu proje yatırım tavsiyesi verme amacı taşımamaktadır. Yatırım kararlarınızı vermeden önce kendi araştırmanızı yapın.*
+- **[EN]** *This project does not constitute financial advice. Please do your own research before making investment decisions.*

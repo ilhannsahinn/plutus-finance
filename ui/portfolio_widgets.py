@@ -18,6 +18,7 @@ from PyQt5.QtCore import (
     QRectF,
     Qt,
     QTimer,
+    pyqtProperty,
     pyqtSignal,
 )
 from PyQt5.QtGui import (
@@ -55,6 +56,8 @@ from ui.theme import (
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    get_theme,
+    is_light_mode,
 )
 
 # Tasteful muted institutional avatar & donut palette (no garish neon)
@@ -76,6 +79,15 @@ _AVATAR_PALETTE = [
     ("#6EE7B7", "#112822"),  # Soft emerald on pine
     ("#FCA5A5", "#2C181C"),  # Soft coral on wine
     ("#C4B5FD", "#211B33"),  # Soft violet on indigo
+]
+
+_AVATAR_PALETTE_LIGHT = [
+    ("#0284C7", "#E0F2FE"),  # Deep sky on ice blue
+    ("#475569", "#E2E8F0"),  # Slate on cool mist
+    ("#B45309", "#FEF3C7"),  # Amber on warm cream
+    ("#047857", "#D1FAE5"),  # Emerald on mint
+    ("#BE123C", "#FFE4E6"),  # Rose on blush
+    ("#6D28D9", "#EDE9FE"),  # Violet on lavender
 ]
 
 
@@ -312,7 +324,193 @@ def draw_vector_icon(p: QPainter, name: str, rect: QRectF, color: QColor, pen_wi
         p.drawLine(QPointF(cx - s * 0.12, cy - s * 0.58), QPointF(cx + s * 0.58, cy - s * 0.58))
         p.drawLine(QPointF(cx + s * 0.58, cy - s * 0.58), QPointF(cx + s * 0.58, cy + s * 0.12))
 
+    elif name == "settings":
+        # Crisp 8-tooth precision gear wheel (dişli çark)
+        outer_r = s * 0.96
+        root_r = s * 0.70
+        inner_r = s * 0.34
+        gear = QPainterPath()
+        teeth = 8
+        step_deg = 360.0 / teeth
+        for i in range(teeth):
+            base = i * step_deg
+            angles = (
+                (base - 8.5, root_r),
+                (base - 5.0, outer_r),
+                (base + 5.0, outer_r),
+                (base + 8.5, root_r),
+            )
+            for j, (ang_d, rad) in enumerate(angles):
+                ar = math.radians(ang_d)
+                pt = QPointF(cx + math.cos(ar) * rad, cy + math.sin(ar) * rad)
+                if i == 0 and j == 0:
+                    gear.moveTo(pt)
+                else:
+                    gear.lineTo(pt)
+        gear.closeSubpath()
+        p.drawPath(gear)
+        p.drawEllipse(QPointF(cx, cy), inner_r, inner_r)
+
+    elif name == "activity":
+        path = QPainterPath()
+        path.moveTo(cx - s * 0.95, cy)
+        path.lineTo(cx - s * 0.45, cy)
+        path.lineTo(cx - s * 0.18, cy - s * 0.78)
+        path.lineTo(cx + s * 0.22, cy + s * 0.78)
+        path.lineTo(cx + s * 0.48, cy)
+        path.lineTo(cx + s * 0.95, cy)
+        p.drawPath(path)
+
+    elif name == "lock":
+        p.drawRoundedRect(QRectF(cx - s * 0.72, cy - s * 0.08, s * 1.44, s * 1.02), 2.2, 2.2)
+        shackle = QPainterPath()
+        shackle.moveTo(cx - s * 0.42, cy - s * 0.08)
+        shackle.lineTo(cx - s * 0.42, cy - s * 0.46)
+        shackle.arcTo(QRectF(cx - s * 0.42, cy - s * 0.88, s * 0.84, s * 0.84), 180, -180)
+        shackle.lineTo(cx + s * 0.42, cy - s * 0.08)
+        p.drawPath(shackle)
+
+    elif name == "document":
+        doc = QPainterPath()
+        doc.moveTo(cx - s * 0.68, cy - s * 0.92)
+        doc.lineTo(cx + s * 0.24, cy - s * 0.92)
+        doc.lineTo(cx + s * 0.68, cy - s * 0.48)
+        doc.lineTo(cx + s * 0.68, cy + s * 0.92)
+        doc.lineTo(cx - s * 0.68, cy + s * 0.92)
+        doc.closeSubpath()
+        p.drawPath(doc)
+        p.drawLine(QPointF(cx + s * 0.24, cy - s * 0.90), QPointF(cx + s * 0.24, cy - s * 0.48))
+        p.drawLine(QPointF(cx + s * 0.24, cy - s * 0.48), QPointF(cx + s * 0.66, cy - s * 0.48))
+        p.drawLine(QPointF(cx - s * 0.34, cy + s * 0.05), QPointF(cx + s * 0.34, cy + s * 0.05))
+        p.drawLine(QPointF(cx - s * 0.34, cy + s * 0.42), QPointF(cx + s * 0.18, cy + s * 0.42))
+
+    elif name == "database":
+        p.drawEllipse(QRectF(cx - s * 0.78, cy - s * 0.88, s * 1.56, s * 0.56))
+        side = QPainterPath()
+        side.moveTo(cx - s * 0.78, cy - s * 0.60)
+        side.lineTo(cx - s * 0.78, cy + s * 0.56)
+        side.arcTo(QRectF(cx - s * 0.78, cy + s * 0.28, s * 1.56, s * 0.56), 180, 180)
+        side.lineTo(cx + s * 0.78, cy - s * 0.60)
+        p.drawPath(side)
+        mid = QPainterPath()
+        mid.arcMoveTo(QRectF(cx - s * 0.78, cy - s * 0.16, s * 1.56, s * 0.56), 180)
+        mid.arcTo(QRectF(cx - s * 0.78, cy - s * 0.16, s * 1.56, s * 0.56), 180, 180)
+        p.drawPath(mid)
+
+    elif name == "sun":
+        p.drawEllipse(QPointF(cx, cy), s * 0.44, s * 0.44)
+        for i in range(8):
+            ang = math.radians(i * 45)
+            p.drawLine(
+                QPointF(cx + math.cos(ang) * s * 0.66, cy + math.sin(ang) * s * 0.66),
+                QPointF(cx + math.cos(ang) * s * 0.94, cy + math.sin(ang) * s * 0.94),
+            )
+
+    elif name == "moon":
+        moon = QPainterPath()
+        moon.addEllipse(QPointF(cx, cy), s * 0.82, s * 0.82)
+        cut = QPainterPath()
+        cut.addEllipse(QPointF(cx + s * 0.34, cy - s * 0.28), s * 0.70, s * 0.70)
+        p.drawPath(moon.subtracted(cut))
+
     p.restore()
+
+
+class ObsidianToggleSwitch(QWidget):
+    """
+    Zero-lag QPainter pill toggle switch with smooth 160ms OutCubic thumb animation.
+    Theme-aware for both Dark (Obsidian) and Light (Daylight) color modes.
+    """
+
+    toggled = pyqtSignal(bool)
+
+    def __init__(self, checked: bool = False, parent=None):
+        super().__init__(parent)
+        self._checked = bool(checked)
+        self._hovered = False
+        self._offset = 1.0 if self._checked else 0.0
+        self.setFixedSize(40, 22)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+
+        self._anim = QPropertyAnimation(self, b"thumbOffset", self)
+        self._anim.setDuration(160)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def _get_offset(self) -> float:
+        return self._offset
+
+    def _set_offset(self, val: float):
+        self._offset = float(val)
+        self.update()
+
+    thumbOffset = pyqtProperty(float, fget=_get_offset, fset=_set_offset)
+
+    def isChecked(self) -> bool:
+        return self._checked
+
+    def setChecked(self, checked: bool, emit_signal: bool = False):
+        flag = bool(checked)
+        if self._checked == flag:
+            return
+        self._checked = flag
+        self._anim.stop()
+        self._anim.setStartValue(self._offset)
+        self._anim.setEndValue(1.0 if flag else 0.0)
+        self._anim.start()
+        if emit_signal:
+            self.toggled.emit(flag)
+        else:
+            self.update()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isEnabled():
+            self.setChecked(not self._checked, emit_signal=True)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        light = is_light_mode()
+        w, h = float(self.width()), float(self.height())
+        rect = QRectF(0.75, 0.75, w - 1.5, h - 1.5)
+        r = rect.height() / 2.0
+
+        if self._checked:
+            track_bg = QColor(2, 132, 199, 52 if light else 88)
+            track_bd = QColor("#0284C7" if light else "#38BDF8")
+            thumb_clr = QColor("#0284C7" if light else "#38BDF8")
+        else:
+            track_bg = QColor("#E2E8F0" if light else "#1E293B")
+            track_bd = QColor("#CBD5E1") if light else QColor(255, 255, 255, 32)
+            thumb_clr = QColor("#64748B" if light else "#94A3B8")
+
+        if self._hovered and not self._checked:
+            track_bd = QColor("#94A3B8" if light else "#64748B")
+
+        p.setBrush(track_bg)
+        p.setPen(QPen(track_bd, 1.1))
+        p.drawRoundedRect(rect, r, r)
+
+        thumb_d = h - 6.0
+        min_x = 3.0
+        max_x = w - thumb_d - 3.0
+        tx = min_x + (max_x - min_x) * self._offset
+        p.setPen(Qt.NoPen)
+        p.setBrush(thumb_clr)
+        p.drawEllipse(QRectF(tx, 3.0, thumb_d, thumb_d))
 
 
 class VectorIconBadge(QWidget):
@@ -515,20 +713,31 @@ class VectorIconButton(QPushButton):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        t = get_theme()
+        light = is_light_mode()
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
-        if self._hovered:
+        if self.isChecked():
+            p.setBrush(QColor(14, 165, 233, 34 if light else 42))
+            p.setPen(QPen(QColor(t["accent_cyan"]), 1.15))
+            p.drawRoundedRect(rect, 7.0, 7.0)
+        elif self._hovered:
             p.setBrush(self._hover_bg)
-            p.setPen(QPen(QColor(255, 255, 255, 24), 1.0))
+            p.setPen(QPen(QColor(15, 23, 42, 26) if light else QColor(255, 255, 255, 24), 1.0))
             p.drawRoundedRect(rect, 7.0, 7.0)
         elif self._border_clr.alpha() > 0:
-            p.setBrush(QColor("#121721"))
-            p.setPen(QPen(self._border_clr, 1.0))
+            p.setBrush(QColor(t["ghost_bg"] if light else "#121721"))
+            p.setPen(QPen(QColor(t["border_strong"]) if light else self._border_clr, 1.0))
             p.drawRoundedRect(rect, 7.0, 7.0)
 
         icon_rect = QRectF(self.width() * 0.22, self.height() * 0.22, self.width() * 0.56, self.height() * 0.56)
-        clr = self._hover_clr if (self._hovered or self.isChecked()) else self._idle_clr
+        if self.isChecked():
+            clr = QColor(t["accent_cyan"])
+        elif self._hovered:
+            clr = self._hover_clr
+        else:
+            clr = QColor("#475569") if light else self._idle_clr
         if not self.isEnabled():
-            clr = QColor("#334155")
+            clr = QColor("#94A3B8" if light else "#334155")
         draw_vector_icon(p, self._icon_name, icon_rect, clr, pen_width=1.6)
 
 
@@ -565,29 +774,39 @@ class SidebarNavButton(QPushButton):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        t = get_theme()
+        light = is_light_mode()
         rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
 
         if self._active:
-            p.setBrush(QColor(14, 165, 233, 30))
-            p.setPen(QPen(QColor(56, 189, 248, 72), 1.0))
+            p.setBrush(QColor(2, 132, 199, 24) if light else QColor(14, 165, 233, 30))
+            p.setPen(QPen(QColor(2, 132, 199, 85) if light else QColor(56, 189, 248, 72), 1.0))
             p.drawRoundedRect(rect, 9.0, 9.0)
-            # Crisp 3px left cyan accent indicator
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(ACCENT_CYAN))
+            p.setBrush(QColor(t["accent_cyan"]))
             p.drawRoundedRect(QRectF(2.5, 10.0, 3.0, self.height() - 20.0), 1.5, 1.5)
         elif self._hovered:
-            p.setBrush(QColor(255, 255, 255, 12))
+            p.setBrush(QColor(15, 23, 42, 12) if light else QColor(255, 255, 255, 12))
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(rect, 9.0, 9.0)
 
-        icon_clr = QColor(ACCENT_CYAN if self._active else ("#E2E8F0" if self._hovered else "#64748B"))
+        if self._active:
+            icon_clr = QColor(t["accent_cyan"])
+            txt_clr = QColor(t["text_primary"])
+        elif self._hovered:
+            icon_clr = QColor(t["text_primary"])
+            txt_clr = QColor(t["text_primary"])
+        else:
+            icon_clr = QColor(t["text_muted"])
+            txt_clr = QColor(t["text_secondary"])
+
         draw_vector_icon(p, self._icon_name, QRectF(14.0, (self.height() - 18.0) / 2.0, 18.0, 18.0), icon_clr, 1.55)
 
         font = QFont("Segoe UI")
         font.setPointSizeF(9.5)
         font.setWeight(68 if self._active else 55)
         p.setFont(font)
-        p.setPen(QColor("#F8FAFC" if self._active else ("#E2E8F0" if self._hovered else "#94A3B8")))
+        p.setPen(txt_clr)
         text_rect = QRectF(42.0, 0.0, self.width() - 50.0, float(self.height()))
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self._label)
 
@@ -598,12 +817,11 @@ class MonogramAvatar(QWidget):
     def __init__(self, code: str, size: int = 38, accent_pair: tuple = None, parent=None):
         super().__init__(parent)
         clean = (code or "?").strip().upper()
+        self._clean = clean
         self._abbr = clean[:2] if len(clean) >= 2 else clean
-        if accent_pair is None:
-            idx = sum(ord(ch) for ch in clean) % len(_AVATAR_PALETTE)
-            accent_pair = _AVATAR_PALETTE[idx]
-        self._fg = QColor(accent_pair[0])
-        self._bg = QColor(accent_pair[1])
+        self._explicit_pair = accent_pair
+        idx = sum(ord(ch) for ch in clean) % len(_AVATAR_PALETTE)
+        self._palette_idx = idx
         self.setFixedSize(size, size)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
@@ -612,8 +830,17 @@ class MonogramAvatar(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
 
-        p.setBrush(self._bg)
-        border = QColor(self._fg)
+        if is_light_mode():
+            fg_hex, bg_hex = _AVATAR_PALETTE_LIGHT[self._palette_idx]
+        elif self._explicit_pair is not None:
+            fg_hex, bg_hex = self._explicit_pair
+        else:
+            fg_hex, bg_hex = _AVATAR_PALETTE[self._palette_idx]
+
+        fg = QColor(fg_hex)
+        bg = QColor(bg_hex)
+        p.setBrush(bg)
+        border = QColor(fg)
         border.setAlpha(72)
         p.setPen(QPen(border, 1.1))
         p.drawEllipse(rect)
@@ -622,7 +849,7 @@ class MonogramAvatar(QWidget):
         font.setPointSizeF(9.2 if len(self._abbr) <= 2 else 8.0)
         font.setWeight(75)
         p.setFont(font)
-        p.setPen(self._fg)
+        p.setPen(fg)
         p.drawText(rect, Qt.AlignCenter, self._abbr)
 
 
@@ -645,17 +872,18 @@ class AllocationBar(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        t = get_theme()
         track_w = 56.0
         track_h = 4.5
         ty = (self.height() - track_h) / 2.0
 
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 20))
+        p.setBrush(QColor(15, 23, 42, 22) if is_light_mode() else QColor(255, 255, 255, 20))
         p.drawRoundedRect(QRectF(0.0, ty, track_w, track_h), 2.25, 2.25)
 
         fill_w = max(3.5, track_w * (self._pct / 100.0)) if self._pct > 0 else 0.0
         if fill_w > 0:
-            p.setBrush(self._bar_clr)
+            p.setBrush(QColor(t["accent_cyan"]) if is_light_mode() else self._bar_clr)
             p.drawRoundedRect(QRectF(0.0, ty, fill_w, track_h), 2.25, 2.25)
 
         font = QFont("JetBrains Mono")
@@ -663,7 +891,7 @@ class AllocationBar(QWidget):
         font.setPointSizeF(8.5)
         font.setWeight(60)
         p.setFont(font)
-        p.setPen(QColor(TEXT_SECONDARY))
+        p.setPen(QColor(t["text_secondary"]))
         txt = f"%{self._pct:.1f}".replace(".", ",")
         p.drawText(QRectF(track_w + 8.0, 0.0, self.width() - track_w - 8.0, float(self.height())), Qt.AlignVCenter | Qt.AlignLeft, txt)
 
@@ -942,44 +1170,46 @@ class StockLedgerRow(QFrame):
         tooltip_text: str,
         show_divider: bool = True,
         flash_direction: int = 0,  # +1 green flash, -1 red flash, 0 none
+        compact: bool = False,
         parent=None,
     ):
         super().__init__(parent)
+        t = get_theme()
         self.ticker = ticker
         self._show_divider = show_divider
         self._hovered = False
         self._analyzing = False
         self.setObjectName("StockLedgerRow")
-        self.setFixedHeight(68)
+        self.setFixedHeight(52 if compact else 68)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(tooltip_text)
 
-        border_bottom = "border-bottom: 1px solid rgba(255, 255, 255, 0.06);" if show_divider else "border-bottom: none;"
+        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if show_divider else "border-bottom: none;"
         self._border_bottom = border_bottom
         self._idle_qss = (
             f"QFrame#StockLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
         )
         self._hover_qss = (
-            f"QFrame#StockLedgerRow {{ background: #171E2B; border: none; {border_bottom} }}"
+            f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
         )
         self._analyzing_qss = (
             f"QFrame#StockLedgerRow {{ background: rgba(139, 92, 246, 0.09); border: none; "
-            f"border-left: 3px solid #8B5CF6; {border_bottom} }}"
+            f"border-left: 3px solid {t['accent_violet']}; {border_bottom} }}"
         )
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 10, 16, 10)
+        lay.setContentsMargins(18, 5 if compact else 10, 16, 5 if compact else 10)
         lay.setSpacing(14)
 
         # 1. Circular monogram avatar
-        avatar = MonogramAvatar(clean_ticker, size=38, parent=self)
+        avatar = MonogramAvatar(clean_ticker, size=32 if compact else 38, parent=self)
         lay.addWidget(avatar)
 
         # 2. Ticker + Daily micro-pill + clean subtitle
         info_col = QVBoxLayout()
         info_col.setContentsMargins(0, 0, 0, 0)
-        info_col.setSpacing(3)
+        info_col.setSpacing(1 if compact else 3)
 
         top_line = QHBoxLayout()
         top_line.setContentsMargins(0, 0, 0, 0)
@@ -987,7 +1217,7 @@ class StockLedgerRow(QFrame):
 
         lbl_ticker = QLabel(clean_ticker)
         lbl_ticker.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 800; letter-spacing: 0.4px; "
+            f"color: {t['text_primary']}; font-size: {12.5 if compact else 13.5}px; font-weight: 800; letter-spacing: 0.4px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
         top_line.addWidget(lbl_ticker)
@@ -1000,8 +1230,8 @@ class StockLedgerRow(QFrame):
 
         self.lbl_analyzing_badge = QLabel("✦ Analiz ediliyor...")
         self.lbl_analyzing_badge.setStyleSheet(
-            "color: #DDD6FE; background: rgba(139, 92, 246, 0.24); "
-            "border: 1px solid rgba(167, 139, 250, 0.55); border-radius: 6px; "
+            f"color: {t['accent_violet']}; background: rgba(139, 92, 246, 0.16); "
+            "border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 6px; "
             f"padding: 1px 8px; font-size: 10px; font-weight: 700; font-family: {SANS_FONT};"
         )
         self.lbl_analyzing_badge.setVisible(False)
@@ -1010,7 +1240,7 @@ class StockLedgerRow(QFrame):
 
         self.lbl_sub = QLabel(subtitle_text)
         self.lbl_sub.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-weight: 500; font-family: {SANS_FONT}; "
+            f"color: {t['text_secondary']}; font-size: {10.8 if compact else 11.5}px; font-weight: 500; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         info_col.addLayout(top_line)
@@ -1024,12 +1254,12 @@ class StockLedgerRow(QFrame):
         # 4. Right-aligned Value & Semantic P/L
         val_col = QVBoxLayout()
         val_col.setContentsMargins(0, 0, 0, 0)
-        val_col.setSpacing(2)
+        val_col.setSpacing(1 if compact else 2)
 
         self.lbl_val = QLabel(value_text)
         self.lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.lbl_val.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; "
+            f"color: {t['text_primary']}; font-size: {13 if compact else 14}px; font-weight: 800; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
 
@@ -1206,10 +1436,11 @@ class FavoriteLedgerRow(QFrame):
         self.setFixedHeight(64)
         self.setCursor(Qt.PointingHandCursor)
 
-        border_bottom = "border-bottom: 1px solid rgba(255, 255, 255, 0.06);" if show_divider else "border-bottom: none;"
+        t = get_theme()
+        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if show_divider else "border-bottom: none;"
         self._border_bottom = border_bottom
         self._idle_qss = f"QFrame#FavoriteLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: #171E2B; border: none; {border_bottom} }}"
+        self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
@@ -1225,12 +1456,12 @@ class FavoriteLedgerRow(QFrame):
         top.addWidget(
             QLabel(
                 clean_ticker,
-                styleSheet=f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;",
+                styleSheet=f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;",
             )
         )
         badge_txt = "Portföyde" if in_portfolio else "Takip"
-        badge_clr = ACCENT_EMERALD if in_portfolio else TEXT_SECONDARY
-        badge_bg = "rgba(16, 185, 129, 0.12)" if in_portfolio else "rgba(148, 163, 184, 0.10)"
+        badge_clr = t["accent_emerald"] if in_portfolio else t["text_secondary"]
+        badge_bg = "rgba(16, 185, 129, 0.14)" if in_portfolio else "rgba(148, 163, 184, 0.14)"
         top.addWidget(
             QLabel(
                 badge_txt,
@@ -1242,7 +1473,7 @@ class FavoriteLedgerRow(QFrame):
         info.addWidget(
             QLabel(
                 f"5Y Ort. Temettü Verimi: %{yield_pct:.2f}".replace(".", ","),
-                styleSheet=f"color: {TEXT_MUTED}; font-size: 11px; font-family: {SANS_FONT}; background: transparent; border: none;",
+                styleSheet=f"color: {t['text_muted']}; font-size: 11px; font-family: {SANS_FONT}; background: transparent; border: none;",
             )
         )
         lay.addLayout(info, 1)
@@ -1251,7 +1482,7 @@ class FavoriteLedgerRow(QFrame):
         val_col.setSpacing(2)
         self.lbl_price = QLabel(price_text)
         self.lbl_price.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_price.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
+        self.lbl_price.setStyleSheet(f"color: {t['text_primary']}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
         self._change_positive = None
         self.lbl_change = QLabel(change_text)
         self.lbl_change.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -1359,11 +1590,12 @@ class AssetLedgerRow(QFrame):
         self.setObjectName("AssetLedgerRow")
         self.setFixedHeight(64)
 
-        border_bottom = "border-bottom: 1px solid rgba(255, 255, 255, 0.06);" if show_divider else "border-bottom: none;"
+        t = get_theme()
+        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if show_divider else "border-bottom: none;"
         self._border_bottom = border_bottom
         self._hovered = False
         self._idle_qss = f"QFrame#AssetLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        self._hover_qss = f"QFrame#AssetLedgerRow {{ background: #171E2B; border: none; {border_bottom} }}"
+        self._hover_qss = f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
@@ -1378,12 +1610,12 @@ class AssetLedgerRow(QFrame):
         info.addWidget(
             QLabel(
                 name,
-                styleSheet=f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; font-family: {SANS_FONT}; background: transparent; border: none;",
+                styleSheet=f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 700; font-family: {SANS_FONT}; background: transparent; border: none;",
             )
         )
         self.lbl_sub = QLabel(
             subtitle_text,
-            styleSheet=f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;",
+            styleSheet=f"color: {t['text_secondary']}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;",
         )
         info.addWidget(self.lbl_sub)
         lay.addLayout(info, 1)
@@ -1391,7 +1623,7 @@ class AssetLedgerRow(QFrame):
         self.lbl_val = QLabel(total_text)
         self.lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.lbl_val.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+            f"color: {t['text_primary']}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
         )
         lay.addWidget(self.lbl_val)
 

@@ -28,7 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from ui.config import get_gemini_api_key
-from ui.theme import BG_CANVAS, BG_ELEVATED, BG_SURFACE, SCROLLBAR_QSS
+from ui.theme import BG_CANVAS, BG_ELEVATED, BG_SURFACE, SCROLLBAR_QSS, build_scrollbar_qss, get_theme, is_light_mode
 from ui.widgets import ChatLineEdit
 from ui.workers import AIChatWorker, WorkerManager
 
@@ -92,17 +92,12 @@ class AIChatWidget(QWidget):
         chat_lay.setSpacing(0)
 
         # Drawer Header
-        chat_header = QWidget()
-        chat_header.setFixedHeight(54)
-        chat_header.setStyleSheet(
-            f"background: {BG_CANVAS}; border-top-left-radius: 14px; border-top-right-radius: 14px; "
-            "border-bottom: 1px solid rgba(255, 255, 255, 0.08);"
-        )
-        ch_lay = QHBoxLayout(chat_header)
+        self.chat_header = QWidget()
+        self.chat_header.setFixedHeight(54)
+        ch_lay = QHBoxLayout(self.chat_header)
         ch_lay.setContentsMargins(16, 0, 12, 0)
 
-        lbl_ai = QLabel("✦  Plutus AI")
-        lbl_ai.setStyleSheet("color: #F8FAFC; font-size: 13.5px; font-weight: 800; letter-spacing: 0.4px; border: none; background: transparent;")
+        self.lbl_ai = QLabel("✦  Plutus AI")
 
         btn_close = QPushButton("✕")
         btn_close.setFixedSize(30, 30)
@@ -113,31 +108,21 @@ class AIChatWidget(QWidget):
         )
         btn_close.clicked.connect(self.toggle_drawer)
 
-        ch_lay.addWidget(lbl_ai)
+        ch_lay.addWidget(self.lbl_ai)
         ch_lay.addStretch()
         ch_lay.addWidget(btn_close)
-        chat_lay.addWidget(chat_header)
+        chat_lay.addWidget(self.chat_header)
 
         # Chat History Browser
         self.chat_history = QTextBrowser()
         self.chat_history.setOpenExternalLinks(False)
         self.chat_history.anchorClicked.connect(self._handle_link)
         self.chat_history.setReadOnly(True)
-        self.chat_history.setStyleSheet(
-            f"""
-            QTextBrowser {{
-                background-color: {BG_CANVAS}; color: #F8FAFC; border: none; padding: 10px;
-                font-family: 'Segoe UI', sans-serif; font-size: 13px;
-            }}
-            {SCROLLBAR_QSS}
-            """
-        )
         chat_lay.addWidget(self.chat_history, 1)
 
         # Attached Image Preview
         self.img_preview = QWidget()
         self.img_preview.setFixedHeight(66)
-        self.img_preview.setStyleSheet(f"background: {BG_ELEVATED}; border-top: 1px solid rgba(255,255,255,0.07);")
         self.img_preview.hide()
         prv_lay = QHBoxLayout(self.img_preview)
         prv_lay.setContentsMargins(10, 4, 10, 4)
@@ -159,33 +144,20 @@ class AIChatWidget(QWidget):
         chat_lay.addWidget(self.img_preview)
 
         # Input Row
-        input_wrap = QWidget()
-        input_wrap.setFixedHeight(66)
-        input_wrap.setStyleSheet(
-            f"background: {BG_CANVAS}; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; "
-            "border-top: 1px solid rgba(255, 255, 255, 0.08);"
-        )
-        ci_lay = QHBoxLayout(input_wrap)
+        self.input_wrap = QWidget()
+        self.input_wrap.setFixedHeight(66)
+        ci_lay = QHBoxLayout(self.input_wrap)
         ci_lay.setContentsMargins(10, 10, 10, 10)
         ci_lay.setSpacing(8)
 
-        btn_attach = QPushButton("📎")
-        btn_attach.setFixedSize(36, 36)
-        btn_attach.setCursor(Qt.PointingHandCursor)
-        btn_attach.setStyleSheet(
-            "QPushButton { background: transparent; color: #94A3B8; border-radius: 18px; border: none; font-size: 18px; } "
-            "QPushButton:hover { color: #F8FAFC; background: #18202C; }"
-        )
-        btn_attach.clicked.connect(self._attach_image)
+        self.btn_attach = QPushButton("📎")
+        self.btn_attach.setFixedSize(36, 36)
+        self.btn_attach.setCursor(Qt.PointingHandCursor)
+        self.btn_attach.clicked.connect(self._attach_image)
 
         self.inp_chat = ChatLineEdit()
         self.inp_chat.setPlaceholderText("Portföy veya piyasa sorusu yazın...")
         self.inp_chat.imagePasted.connect(self._handle_pasted_image)
-        self.inp_chat.setStyleSheet(
-            f"QLineEdit {{ background: {BG_SURFACE}; color: #F8FAFC; border: 1px solid rgba(255,255,255,0.10); "
-            "border-radius: 18px; padding: 7px 14px; font-size: 13px; } "
-            "QLineEdit:focus { border: 1px solid #38BDF8; }"
-        )
         self.inp_chat.returnPressed.connect(self._send_message)
 
         self.btn_send = QPushButton("✈")
@@ -193,14 +165,14 @@ class AIChatWidget(QWidget):
         self.btn_send.setCursor(Qt.PointingHandCursor)
         self.btn_send.setStyleSheet(
             "QPushButton { background: #10B981; color: #0B0E14; border-radius: 18px; border: none; font-size: 15px; font-weight: bold; } "
-            "QPushButton:hover { background: #34D399; } QPushButton:disabled { background: #18202C; color: #64748B; }"
+            "QPushButton:hover { background: #34D399; } QPushButton:disabled { background: #94A3B8; color: #E2E8F0; }"
         )
         self.btn_send.clicked.connect(self._send_message)
 
-        ci_lay.addWidget(btn_attach)
+        ci_lay.addWidget(self.btn_attach)
         ci_lay.addWidget(self.inp_chat, 1)
         ci_lay.addWidget(self.btn_send)
-        chat_lay.addWidget(input_wrap)
+        chat_lay.addWidget(self.input_wrap)
 
         self._messages.append(
             (
@@ -208,9 +180,81 @@ class AIChatWidget(QWidget):
                 "Merhaba! Ben <b>Plutus AI</b>, finansal asistanınızım. Portföyünüz, BIST hisseleri, altın veya döviz hakkında nasıl yardımcı olabilirim?",
             )
         )
-        self._render_messages()
+        self.apply_theme()
         self._parent.installEventFilter(self)
         self.reposition()
+
+    def apply_theme(self):
+        t = get_theme()
+        light = is_light_mode()
+        if light:
+            self.btn_bubble.setStyleSheet(
+                """
+                QPushButton {
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0284C7, stop:1 #6366F1);
+                    color: #FFFFFF; border-radius: 21px; font-weight: 800; font-size: 12px; letter-spacing: 0.6px;
+                    border: 1px solid rgba(2, 132, 199, 0.55);
+                }
+                QPushButton:hover {
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #7C3AED);
+                }
+                """
+            )
+        else:
+            self.btn_bubble.setStyleSheet(
+                """
+                QPushButton {
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #162133, stop:1 #1B1836);
+                    color: #F8FAFC; border-radius: 21px; font-weight: 800; font-size: 12px; letter-spacing: 0.6px;
+                    border: 1px solid rgba(56, 189, 248, 0.45);
+                }
+                QPushButton:hover {
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #6366F1);
+                    border-color: #7DD3FC;
+                }
+                """
+            )
+        self.chat_frame.setStyleSheet(
+            f"""
+            QFrame {{
+                background: {t['bg_surface']};
+                border-radius: 14px;
+                border: 1px solid {t['border_strong']};
+                border-top: 1px solid {t['border_top_glow']};
+            }}
+            """
+        )
+        self.chat_header.setStyleSheet(
+            f"background: {t['bg_footer']}; border-top-left-radius: 14px; border-top-right-radius: 14px; "
+            f"border-bottom: 1px solid {t['border_hairline']};"
+        )
+        self.lbl_ai.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 800; letter-spacing: 0.4px; border: none; background: transparent;"
+        )
+        self.chat_history.setStyleSheet(
+            f"""
+            QTextBrowser {{
+                background-color: {t['bg_canvas']}; color: {t['text_primary']}; border: none; padding: 10px;
+                font-family: 'Segoe UI', sans-serif; font-size: 13px;
+            }}
+            {build_scrollbar_qss()}
+            """
+        )
+        self.img_preview.setStyleSheet(f"background: {t['bg_elevated']}; border-top: 1px solid {t['border_hairline']};")
+        self.input_wrap.setStyleSheet(
+            f"background: {t['bg_footer']}; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; "
+            f"border-top: 1px solid {t['border_hairline']};"
+        )
+        self.btn_attach.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border-radius: 18px; border: none; font-size: 18px; }} "
+            f"QPushButton:hover {{ color: {t['text_primary']}; background: {t['bg_elevated']}; }}"
+        )
+        self.inp_chat.setStyleSheet(
+            f"QLineEdit {{ background: {t['bg_surface']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; "
+            "border-radius: 18px; padding: 7px 14px; font-size: 13px; } "
+            f"QLineEdit:focus {{ border: 1px solid {t['accent_cyan']}; }}"
+        )
+        self._render_messages()
 
     def eventFilter(self, obj, event):
         if obj is self._parent and event.type() in (QEvent.Resize, QEvent.Show):
@@ -306,6 +350,8 @@ class AIChatWidget(QWidget):
         return safe.replace("\n", "<br>")
 
     def _render_messages(self):
+        t = get_theme()
+        light = is_light_mode()
         rows = []
         for role, body_html in self._messages:
             if role == "user":
@@ -318,23 +364,27 @@ class AIChatWidget(QWidget):
                     "</td></tr></table>"
                 )
             elif role == "error":
+                err_bg = "#FEE2E2" if light else "#450A0A"
+                err_hd = "#DC2626" if light else "#FCA5A5"
+                err_tx = "#7F1D1D" if light else "#FECACA"
                 rows.append(
-                    "<table width='100%' style='margin-bottom:10px;'><tr>"
-                    "<td style='background-color:#450A0A; padding:10px; border:1px solid #EF4444; border-radius:8px;' width='86%'>"
-                    "<b style='color:#FCA5A5; font-size:11px;'>Plutus AI</b><br/>"
-                    f"<span style='color:#FECACA; font-size:13px;'>{body_html}</span>"
+                    f"<table width='100%' style='margin-bottom:10px;'><tr>"
+                    f"<td style='background-color:{err_bg}; padding:10px; border:1px solid #EF4444; border-radius:8px;' width='86%'>"
+                    f"<b style='color:{err_hd}; font-size:11px;'>Plutus AI</b><br/>"
+                    f"<span style='color:{err_tx}; font-size:13px;'>{body_html}</span>"
                     "</td><td width='14%'></td></tr></table>"
                 )
             else:
+                ai_hd = "#7C3AED" if light else "#A78BFA"
                 rows.append(
                     "<table width='100%' style='margin-bottom:10px;'><tr>"
-                    f"<td style='background-color:{BG_SURFACE}; padding:9px 11px; border:1px solid rgba(255,255,255,0.08); border-radius:8px;' width='84%'>"
-                    "<b style='color:#A78BFA; font-size:11px;'>Plutus AI</b><br/>"
-                    f"<span style='color:#F8FAFC; font-size:13px;'>{body_html}</span>"
+                    f"<td style='background-color:{t['bg_surface']}; padding:9px 11px; border:1px solid {t['border_strong']}; border-radius:8px;' width='84%'>"
+                    f"<b style='color:{ai_hd}; font-size:11px;'>Plutus AI</b><br/>"
+                    f"<span style='color:{t['text_primary']}; font-size:13px;'>{body_html}</span>"
                     "</td><td width='16%'></td></tr></table>"
                 )
         if self._is_thinking:
-            rows.append("<div style='color:#94A3B8; font-size:12px; margin:6px 4px;'><i>⏳ Plutus AI düşünüyor...</i></div>")
+            rows.append(f"<div style='color:{t['text_secondary']}; font-size:12px; margin:6px 4px;'><i>⏳ Plutus AI düşünüyor...</i></div>")
         self.chat_history.setHtml("".join(rows))
         sb = self.chat_history.verticalScrollBar()
         sb.setValue(sb.maximum())

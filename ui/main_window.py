@@ -16,9 +16,10 @@ import time
 import webbrowser
 
 from PyQt5 import sip
-from PyQt5.QtCore import QPoint, Qt, QTimer
+from PyQt5.QtCore import QEvent, QPoint, Qt, QTimer
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
+    QApplication,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -48,8 +49,10 @@ from ui.chat_widget import AIChatWidget
 from ui.config import (
     BIST100_TICKERS,
     MARKET_TICKER_MAP,
+    get_current_user,
     get_current_user_id,
     get_gemini_api_key,
+    get_user_settings,
     load_app_data,
     save_app_data,
     save_gemini_api_key,
@@ -74,6 +77,7 @@ from ui.portfolio_widgets import (
     StockLedgerRow,
     VectorIconButton,
 )
+from ui.settings_page import SettingsPage
 from ui.theme import (
     ACCENT_CYAN,
     ACCENT_EMERALD,
@@ -91,6 +95,12 @@ from ui.theme import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
     apply_combo_view,
+    build_main_window_qss,
+    build_scrollarea_qss,
+    build_scrollbar_qss,
+    get_theme,
+    is_light_mode,
+    set_active_theme,
 )
 from ui.widgets import (
     CustomTitleBar,
@@ -153,13 +163,18 @@ class FinanceApp(QMainWindow):
         self.worker_manager = WorkerManager()
         self.logged_out = False
         self._pending_update = False
-        self.base_currency = "TRY"
-        self.privacy_mode = False
-        self.portfolio_sort_mode = "weight_desc"
+
+        cfg = get_user_settings()
+        set_active_theme(cfg.get("theme_mode", "dark"))
+        self.base_currency = cfg.get("default_currency", "TRY")
+        self.privacy_mode = bool(cfg.get("start_in_privacy_mode", False))
+        self.portfolio_sort_mode = cfg.get("default_sort", "weight_desc")
+        self._row_density = cfg.get("row_density", "standard")
         self.portfolio_filter_text = ""
         self._previous_prices: dict = {}
         self.last_portfolio_data: dict = {}
         self._nav_buttons: list = []
+        self._last_non_settings_idx: int = 0
         self._analyzing_ticker: str = ""
         self._active_ai_worker = None
         self._ai_request_seq: int = 0
@@ -173,30 +188,47 @@ class FinanceApp(QMainWindow):
         self._market_tile_labels: dict = {}
         self._previous_market_prices: dict = {}
         self._fx_spot_cache: dict = {}
-        self._live_enabled: bool = True
-        self._live_state: str = "connecting"
+        self._live_enabled: bool = bool(cfg.get("live_auto_start", True))
+        self._live_flash_enabled: bool = bool(cfg.get("live_flash_enabled", True))
+        self._fallback_poll_sec: int = int(cfg.get("fallback_poll_sec", 30))
+        self._live_state: str = "connecting" if self._live_enabled else "paused"
         self._live_stream_worker = None
         self._last_ws_tick_ts: float = 0.0
         self._last_poll_ts: float = 0.0
         self._last_db_save_ts: float = 0.0
         self._fallback_poll_timer = QTimer(self)
-        self._fallback_poll_timer.setInterval(25_000)
+        self._fallback_poll_timer.setInterval(max(12_000, self._fallback_poll_sec * 1000))
         self._fallback_poll_timer.timeout.connect(self._on_fallback_poll_tick)
+
+        self._idle_lock_minutes: int = int(cfg.get("idle_lock_minutes", 0))
+        self._last_user_activity_ts: float = time.monotonic()
+        self._idle_check_timer = QTimer(self)
+        self._idle_check_timer.setInterval(15_000)
+        self._idle_check_timer.timeout.connect(self._check_idle_lock)
+        if self._idle_lock_minutes > 0:
+            self._idle_check_timer.start()
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.installEventFilter(self)
 
         self.setWindowTitle("Plutus")
         self.setGeometry(100, 72, 1380, 860)
         self.setMinimumSize(1040, 680)
         self.setWindowFlags(Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, False)
-        self.setStyleSheet(MAIN_WINDOW_QSS)
+        self.setStyleSheet(build_main_window_qss())
 
         self._init_ui()
+        self.apply_theme(cfg.get("theme_mode", "dark"), initial=True)
 
         self.shortcut_cmd = QShortcut(QKeySequence("Ctrl+K"), self)
         self.shortcut_cmd.activated.connect(self.open_command_palette)
 
         self.shortcut_privacy = QShortcut(QKeySequence("Ctrl+H"), self)
         self.shortcut_privacy.activated.connect(self.toggle_privacy_mode)
+
+        self.shortcut_settings = QShortcut(QKeySequence("Ctrl+,"), self)
+        self.shortcut_settings.activated.connect(self.toggle_settings_page)
 
         self.start_update()
 
@@ -223,9 +255,9 @@ class FinanceApp(QMainWindow):
 
         self._build_sidebar(body_row)
 
-        stage_wrap = QWidget()
-        stage_wrap.setStyleSheet(f"background: {BG_CANVAS};")
-        stage_lay = QVBoxLayout(stage_wrap)
+        self._stage_wrap = QWidget()
+        self._stage_wrap.setStyleSheet(f"background: {BG_CANVAS};")
+        stage_lay = QVBoxLayout(self._stage_wrap)
         stage_lay.setContentsMargins(0, 0, 0, 0)
         stage_lay.setSpacing(0)
 
@@ -242,10 +274,10 @@ class FinanceApp(QMainWindow):
         grip_row.addWidget(grip)
         stage_lay.addLayout(grip_row)
 
-        body_row.addWidget(stage_wrap, 1)
+        body_row.addWidget(self._stage_wrap, 1)
         root_lay.addLayout(body_row, 1)
 
-        # Build all 7 pages cleanly
+        # Build all 7 financial pages + hidden Settings Bento page (opened via gear icon or Ctrl+,)
         self._build_portfolio_page()
         self._build_dividends_page()
         self._build_favorites_page()
@@ -253,26 +285,41 @@ class FinanceApp(QMainWindow):
         self._build_assets_page()
         self._build_market_page()
 
-        perf_wrap = QWidget()
-        perf_wrap.setStyleSheet(f"background: {BG_CANVAS};")
-        perf_lay = QVBoxLayout(perf_wrap)
+        self._perf_wrap = QWidget()
+        self._perf_wrap.setStyleSheet(f"background: {BG_CANVAS};")
+        perf_lay = QVBoxLayout(self._perf_wrap)
         perf_lay.setContentsMargins(24, 18, 24, 12)
         perf_lay.setSpacing(12)
-        perf_hdr = QLabel("Performans Analizi")
-        perf_hdr.setStyleSheet(
+        self._perf_hdr = QLabel("Performans Analizi")
+        self._perf_hdr.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
-        perf_lay.addWidget(perf_hdr)
+        perf_lay.addWidget(self._perf_hdr)
         self.performance_tab = PerformanceTab(self)
         perf_lay.addWidget(self.performance_tab, 1)
-        self.pages.addWidget(perf_wrap)
+        self.pages.addWidget(self._perf_wrap)
+
+        self.settings_page = SettingsPage(self.engine, self.worker_manager, self)
+        self.settings_page.theme_changed.connect(self.apply_theme)
+        self.settings_page.currency_changed.connect(self.set_base_currency)
+        self.settings_page.sort_changed.connect(self._on_default_sort_setting_changed)
+        self.settings_page.row_density_changed.connect(self._on_row_density_changed)
+        self.settings_page.live_auto_changed.connect(self._on_live_auto_setting_changed)
+        self.settings_page.live_flash_changed.connect(self._on_live_flash_setting_changed)
+        self.settings_page.poll_interval_changed.connect(self._on_poll_interval_setting_changed)
+        self.settings_page.ai_bubble_toggled.connect(self._on_ai_bubble_setting_changed)
+        self.settings_page.idle_lock_changed.connect(self._on_idle_lock_setting_changed)
+        self.settings_page.portfolio_restored.connect(self._on_backup_restored)
+        self.settings_page.history_repaired.connect(self._on_history_repaired)
+        self._settings_page_index = self.pages.addWidget(self.settings_page)
 
         self.switch_page(0)
 
         # Floating Plutus AI Chat Widget
         self.chat_widget = AIChatWidget(self.engine, self._build_portfolio_ai_context, central)
         self.chat_widget.request_api_key.connect(self.set_gemini_api_key)
+        self.chat_widget.btn_bubble.setVisible(bool(get_user_settings().get("show_ai_bubble", True)))
 
         # Floating Dynamic AI Analysis Status Pill (non-blocking top-center)
         self.ai_toast = AIStatusToast(central, left_sidebar_width=224)
@@ -282,15 +329,7 @@ class FinanceApp(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("LeftSidebar")
         sidebar.setFixedWidth(224)
-        sidebar.setStyleSheet(
-            f"""
-            QFrame#LeftSidebar {{
-                background: {BG_SIDEBAR};
-                border: none;
-                border-right: 1px solid rgba(255, 255, 255, 0.07);
-            }}
-            """
-        )
+        self._sidebar = sidebar
         sb_lay = QVBoxLayout(sidebar)
         sb_lay.setContentsMargins(14, 18, 14, 14)
         sb_lay.setSpacing(6)
@@ -300,50 +339,33 @@ class FinanceApp(QMainWindow):
         brand_row.setContentsMargins(6, 0, 6, 8)
         brand_row.setSpacing(10)
         brand_row.addWidget(PlutusCrestWidget(size=28, parent=sidebar))
-        brand_lbl = QLabel("PLUTUS")
-        brand_lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: 900; letter-spacing: 3.2px; "
-            f"font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
-        brand_row.addWidget(brand_lbl)
+        self._brand_lbl = QLabel("PLUTUS")
+        brand_row.addWidget(self._brand_lbl)
         brand_row.addStretch()
         sb_lay.addLayout(brand_row)
 
-        # Ctrl+K Search Trigger Pill (matches Demo 1)
-        btn_search = QPushButton()
-        btn_search.setFixedHeight(36)
-        btn_search.setCursor(Qt.PointingHandCursor)
-        btn_search.setFocusPolicy(Qt.NoFocus)
-        btn_search.setStyleSheet(
-            """
-            QPushButton {
-                background: #141A26; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 9px;
-            }
-            QPushButton:hover {
-                background: #182030; border-color: rgba(56, 189, 248, 0.45);
-            }
-            """
-        )
-        btn_search.clicked.connect(self.open_command_palette)
-        s_lay = QHBoxLayout(btn_search)
+        # Ctrl+K Search Trigger Pill
+        self._btn_search = QPushButton()
+        self._btn_search.setFixedHeight(36)
+        self._btn_search.setCursor(Qt.PointingHandCursor)
+        self._btn_search.setFocusPolicy(Qt.NoFocus)
+        self._btn_search.clicked.connect(self.open_command_palette)
+        s_lay = QHBoxLayout(self._btn_search)
         s_lay.setContentsMargins(10, 0, 8, 0)
         s_lay.setSpacing(6)
-        s_ico = VectorIconButton("search", "", 18, "#64748B", "#64748B", "rgba(0,0,0,0)", parent=btn_search)
+        s_ico = VectorIconButton("search", "", 18, "#64748B", "#64748B", "rgba(0,0,0,0)", parent=self._btn_search)
         s_ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        s_txt = QLabel("Ara...")
-        s_txt.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; font-weight: 500; background: transparent; border: none;")
-        s_txt.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        s_kbd = QLabel("Ctrl+K")
-        s_kbd.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); "
-            f"border-radius: 5px; padding: 1px 6px; font-size: 10px; font-weight: 700; font-family: {MONO_FONT};"
-        )
-        s_kbd.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._lbl_search_txt = QLabel("Ara...")
+        self._lbl_search_txt.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._lbl_search_kbd = QLabel("Ctrl+K")
+        self._lbl_search_kbd.setFixedHeight(20)
+        self._lbl_search_kbd.setAlignment(Qt.AlignCenter)
+        self._lbl_search_kbd.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         s_lay.addWidget(s_ico)
-        s_lay.addWidget(s_txt)
+        s_lay.addWidget(self._lbl_search_txt)
         s_lay.addStretch()
-        s_lay.addWidget(s_kbd)
-        sb_lay.addWidget(btn_search)
+        s_lay.addWidget(self._lbl_search_kbd, 0, Qt.AlignVCenter)
+        sb_lay.addWidget(self._btn_search)
         sb_lay.addSpacing(10)
 
         # Navigation Buttons
@@ -357,11 +379,8 @@ class FinanceApp(QMainWindow):
         sb_lay.addStretch(1)
 
         # Quiet Live Market Micro-Footer with 1-Click Live Stream Toggle
-        rates_card = QFrame()
-        rates_card.setStyleSheet(
-            "QFrame { background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 10px; }"
-        )
-        r_lay = QVBoxLayout(rates_card)
+        self._rates_card = QFrame()
+        r_lay = QVBoxLayout(self._rates_card)
         r_lay.setContentsMargins(11, 9, 11, 9)
         r_lay.setSpacing(5)
 
@@ -378,33 +397,21 @@ class FinanceApp(QMainWindow):
 
         self.lbl_live_clock = QLabel("—")
         self.lbl_live_clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_live_clock.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 9.5px; font-weight: 600; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
         live_top.addWidget(self.btn_live_toggle)
         live_top.addStretch()
         live_top.addWidget(self.lbl_live_clock)
 
         self.lbl_live_rates = QLabel("USD: —  •  Altın: —")
-        self.lbl_live_rates.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 10.5px; font-weight: 700; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
         self.lbl_last_sync = QLabel("Senkronize ediliyor...")
         self.lbl_last_sync.setWordWrap(True)
-        self.lbl_last_sync.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 9.5px; font-weight: 600; font-family: {SANS_FONT}; "
-            "background: transparent; border: none;"
-        )
         r_lay.addLayout(live_top)
         r_lay.addWidget(self.lbl_live_rates)
         r_lay.addWidget(self.lbl_last_sync)
-        sb_lay.addWidget(rates_card)
+        sb_lay.addWidget(self._rates_card)
         sb_lay.addSpacing(4)
-        self._apply_live_badge_style("connecting")
+        self._apply_live_badge_style(self._live_state)
 
-        # Bottom Refresh + Logout Row
+        # Bottom Refresh + Gear Settings (⚙) + Logout Row
         util_row = QHBoxLayout()
         util_row.setSpacing(6)
 
@@ -412,24 +419,31 @@ class FinanceApp(QMainWindow):
         self.btn_refresh.setFixedHeight(34)
         self.btn_refresh.setCursor(Qt.PointingHandCursor)
         self.btn_refresh.setFocusPolicy(Qt.NoFocus)
-        self.btn_refresh.setStyleSheet(self._GHOST_BTN_QSS)
         self.btn_refresh.clicked.connect(self.start_update)
 
-        btn_logout = VectorIconButton(
+        self.btn_settings = VectorIconButton(
+            "settings", "Ayarlar (Ctrl+,)", 34, "#94A3B8", ACCENT_CYAN, "rgba(56, 189, 248, 0.16)",
+            border_color="rgba(255, 255, 255, 0.09)", parent=sidebar,
+        )
+        self.btn_settings.setCheckable(True)
+        self.btn_settings.clicked.connect(self.toggle_settings_page)
+
+        self.btn_logout = VectorIconButton(
             "logout", "Hesaptan Çıkış Yap", 34, "#94A3B8", "#EF4444", "rgba(239, 68, 68, 0.14)",
             border_color="rgba(255, 255, 255, 0.09)", parent=sidebar,
         )
-        btn_logout.clicked.connect(self._logout)
+        self.btn_logout.clicked.connect(self._logout)
 
         util_row.addWidget(self.btn_refresh, 1)
-        util_row.addWidget(btn_logout)
+        util_row.addWidget(self.btn_settings)
+        util_row.addWidget(self.btn_logout)
         sb_lay.addLayout(util_row)
 
         parent_layout.addWidget(sidebar)
 
     def _build_portfolio_page(self):
         page = QWidget()
-        page.setStyleSheet(f"background: {BG_CANVAS};")
+        self._port_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(28, 22, 28, 12)
         lay.setSpacing(16)
@@ -437,16 +451,7 @@ class FinanceApp(QMainWindow):
         # ── 1. Hero Balance Card (Demo 1) ──
         hero = QFrame()
         hero.setObjectName("HeroCard")
-        hero.setStyleSheet(
-            f"""
-            QFrame#HeroCard {{
-                background: {BG_SURFACE};
-                border: 1px solid rgba(255, 255, 255, 0.08);
-                border-top: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 14px;
-            }}
-            """
-        )
+        self._hero_card = hero
         hero_lay = QHBoxLayout(hero)
         hero_lay.setContentsMargins(26, 22, 24, 22)
         hero_lay.setSpacing(16)
@@ -456,18 +461,10 @@ class FinanceApp(QMainWindow):
         bal_col.setContentsMargins(0, 0, 0, 0)
         bal_col.setSpacing(4)
 
-        lbl_cap = QLabel("TOPLAM HİSSE BAKİYESİ")
-        lbl_cap.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; "
-            f"font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
+        self._lbl_hero_cap = QLabel("TOPLAM HİSSE BAKİYESİ")
 
         self.lbl_info = QLabel("Yükleniyor...")
         self.lbl_info.setTextFormat(Qt.RichText)
-        self.lbl_info.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 32px; font-weight: 800; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
 
         sub_row = QHBoxLayout()
         sub_row.setContentsMargins(0, 2, 0, 0)
@@ -475,10 +472,6 @@ class FinanceApp(QMainWindow):
 
         self.lbl_total = QLabel("Net Varlık —")
         self.lbl_total.setTextFormat(Qt.RichText)
-        self.lbl_total.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 12.5px; font-weight: 600; font-family: {SANS_FONT}; "
-            "background: transparent; border: none;"
-        )
 
         self.lbl_hero_pl = QLabel("")
         self.lbl_hero_pl.setVisible(False)
@@ -487,7 +480,7 @@ class FinanceApp(QMainWindow):
         sub_row.addWidget(self.lbl_hero_pl)
         sub_row.addStretch()
 
-        bal_col.addWidget(lbl_cap)
+        bal_col.addWidget(self._lbl_hero_cap)
         bal_col.addWidget(self.lbl_info)
         bal_col.addLayout(sub_row)
         hero_lay.addLayout(bal_col, 1)
@@ -502,12 +495,9 @@ class FinanceApp(QMainWindow):
         top_ctrl.addStretch()
 
         # Currency Segmented Pill (TRY | USD | ALTIN — zero broken emojis)
-        curr_pill = QFrame()
-        curr_pill.setFixedSize(160, 34)
-        curr_pill.setStyleSheet(
-            "QFrame { background: #0E131D; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 9px; }"
-        )
-        cp_lay = QHBoxLayout(curr_pill)
+        self._curr_pill = QFrame()
+        self._curr_pill.setFixedSize(160, 34)
+        cp_lay = QHBoxLayout(self._curr_pill)
         cp_lay.setContentsMargins(3, 3, 3, 3)
         cp_lay.setSpacing(2)
         self.currency_buttons = {}
@@ -520,31 +510,30 @@ class FinanceApp(QMainWindow):
             self.currency_buttons[c_code] = b
             cp_lay.addWidget(b)
         self._update_currency_button_styles()
-        top_ctrl.addWidget(curr_pill)
+        top_ctrl.addWidget(self._curr_pill)
 
-        btn_ocr = QPushButton("Görselden Aktar")
-        btn_ocr.setFixedHeight(34)
-        btn_ocr.setCursor(Qt.PointingHandCursor)
-        btn_ocr.setFocusPolicy(Qt.NoFocus)
-        btn_ocr.setToolTip("Midas / Banka ekran görüntünüzü yapıştırıp hisseleri otomatik aktarın")
-        btn_ocr.setStyleSheet(self._GHOST_BTN_QSS)
-        btn_ocr.clicked.connect(self.open_screenshot_import)
-        top_ctrl.addWidget(btn_ocr)
+        self._btn_ocr_port = QPushButton("Görselden Aktar")
+        self._btn_ocr_port.setFixedHeight(34)
+        self._btn_ocr_port.setCursor(Qt.PointingHandCursor)
+        self._btn_ocr_port.setFocusPolicy(Qt.NoFocus)
+        self._btn_ocr_port.setToolTip("Midas / Banka ekran görüntünüzü yapıştırıp hisseleri otomatik aktarın")
+        self._btn_ocr_port.clicked.connect(self.open_screenshot_import)
+        top_ctrl.addWidget(self._btn_ocr_port)
 
         self.btn_report_menu = QPushButton("Rapor ▾")
         self.btn_report_menu.setFixedHeight(34)
         self.btn_report_menu.setCursor(Qt.PointingHandCursor)
         self.btn_report_menu.setFocusPolicy(Qt.NoFocus)
         self.btn_report_menu.setToolTip("PDF veya Excel portföy raporu indir")
-        self.btn_report_menu.setStyleSheet(self._GHOST_BTN_QSS)
         self.btn_report_menu.clicked.connect(self._open_report_menu)
         top_ctrl.addWidget(self.btn_report_menu)
 
         self.btn_privacy = VectorIconButton(
-            "eye", "Gizlilik Modu (Ctrl+H)", 34, "#94A3B8", ACCENT_CYAN,
+            "eye_off" if self.privacy_mode else "eye", "Gizlilik Modu (Ctrl+H)", 34, "#94A3B8", ACCENT_CYAN,
             "rgba(56, 189, 248, 0.14)", border_color="rgba(255, 255, 255, 0.10)", parent=hero,
         )
         self.btn_privacy.setCheckable(True)
+        self.btn_privacy.setChecked(self.privacy_mode)
         self.btn_privacy.clicked.connect(self.toggle_privacy_mode)
         top_ctrl.addWidget(self.btn_privacy)
 
@@ -572,20 +561,11 @@ class FinanceApp(QMainWindow):
         util_bar.setSpacing(10)
 
         self.lbl_pos_count = QLabel("Pozisyonlar")
-        self.lbl_pos_count.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 700; font-family: {SANS_FONT}; "
-            "background: transparent; border: none;"
-        )
 
         self.inp_port_filter = QLineEdit()
         self.inp_port_filter.setPlaceholderText("Hisse filtrele...")
         self.inp_port_filter.setFixedWidth(185)
         self.inp_port_filter.setFixedHeight(32)
-        self.inp_port_filter.setStyleSheet(
-            f"QLineEdit {{ background: {BG_SURFACE}; color: {TEXT_PRIMARY}; border: 1px solid rgba(255,255,255,0.08); "
-            "border-radius: 8px; padding: 0 12px; font-size: 12px; } "
-            "QLineEdit:focus { border-color: #38BDF8; }"
-        )
         self.inp_port_filter.textChanged.connect(self._on_portfolio_filter_changed)
 
         self.combo_port_sort = QComboBox()
@@ -595,6 +575,9 @@ class FinanceApp(QMainWindow):
         self.combo_port_sort.addItem("Sırala: Kâr / Zarar (%)", "pl_pct_desc")
         self.combo_port_sort.addItem("Sırala: Günlük Değişim (%)", "daily_desc")
         self.combo_port_sort.addItem("Sırala: Alfabetik (A → Z)", "alpha_asc")
+        s_idx = self.combo_port_sort.findData(self.portfolio_sort_mode)
+        if s_idx >= 0:
+            self.combo_port_sort.setCurrentIndex(s_idx)
         apply_combo_view(self.combo_port_sort)
         self.combo_port_sort.currentIndexChanged.connect(self._on_portfolio_sort_changed)
 
@@ -607,45 +590,27 @@ class FinanceApp(QMainWindow):
         # ── 3. Serene Hairline Stock Ledger Card (Demo 1) ──
         ledger = QFrame()
         ledger.setObjectName("LedgerCard")
-        ledger.setStyleSheet(
-            f"""
-            QFrame#LedgerCard {{
-                background: {BG_SURFACE};
-                border: 1px solid rgba(255, 255, 255, 0.08);
-                border-radius: 14px;
-            }}
-            """
-        )
+        self._ledger_card = ledger
         ledger_lay = QVBoxLayout(ledger)
         ledger_lay.setContentsMargins(0, 0, 0, 0)
         ledger_lay.setSpacing(0)
 
         # Column Header Row
-        col_hdr = QFrame()
-        col_hdr.setFixedHeight(40)
-        col_hdr.setStyleSheet(
-            "QFrame { background: transparent; border: none; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }"
-        )
-        ch_lay = QHBoxLayout(col_hdr)
+        self._col_hdr = QFrame()
+        self._col_hdr.setFixedHeight(40)
+        ch_lay = QHBoxLayout(self._col_hdr)
         ch_lay.setContentsMargins(18, 0, 16, 0)
         ch_lay.setSpacing(14)
 
-        hdr_qss = (
-            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; "
-            f"font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
         lbl_h1 = QLabel("HİSSE / POZİSYON")
-        lbl_h1.setStyleSheet(hdr_qss)
         lbl_h2 = QLabel("DAĞILIM")
         lbl_h2.setFixedWidth(112)
-        lbl_h2.setStyleSheet(hdr_qss)
         lbl_h3 = QLabel("DEĞER / KÂR-ZARAR")
         lbl_h3.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_h3.setStyleSheet(hdr_qss)
+        self._col_hdr_labels = [lbl_h1, lbl_h2, lbl_h3]
         lbl_h4 = QLabel("")
         lbl_h4.setFixedWidth(122)
 
-        # Match StockLedgerRow's 38px avatar + 14px gap so DAĞILIM & DEĞER headers align pixel-perfectly
         hdr_avatar_pad = QWidget()
         hdr_avatar_pad.setFixedWidth(52)
         hdr_avatar_pad.setStyleSheet("background: transparent;")
@@ -655,11 +620,10 @@ class FinanceApp(QMainWindow):
         ch_lay.addWidget(lbl_h2)
         ch_lay.addWidget(lbl_h3, 2)
         ch_lay.addWidget(lbl_h4)
-        ledger_lay.addWidget(col_hdr)
+        ledger_lay.addWidget(self._col_hdr)
 
         self.port_scroll = QScrollArea()
         self.port_scroll.setWidgetResizable(True)
-        self.port_scroll.setStyleSheet(self._LEDGER_SCROLL_QSS)
         self.port_inner = QWidget()
         self.port_inner.setStyleSheet("background: transparent;")
         self.port_vbox = QVBoxLayout(self.port_inner)
@@ -674,70 +638,41 @@ class FinanceApp(QMainWindow):
 
     def _build_dividends_page(self):
         page = QWidget()
-        page.setStyleSheet(f"background: {BG_CANVAS};")
+        self._div_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(28, 22, 28, 12)
         lay.setSpacing(16)
 
-        # Refined Obsidian Passive Income Hero Card (replaces loud bright green banner)
         hero = QFrame()
         hero.setObjectName("DivHero")
-        hero.setStyleSheet(
-            f"""
-            QFrame#DivHero {{
-                background: {BG_SURFACE};
-                border: 1px solid rgba(16, 185, 129, 0.24);
-                border-top: 1px solid rgba(16, 185, 129, 0.40);
-                border-radius: 14px;
-            }}
-            """
-        )
+        self._div_hero = hero
         dh_lay = QHBoxLayout(hero)
         dh_lay.setContentsMargins(26, 20, 24, 20)
 
         left_col = QVBoxLayout()
         left_col.setSpacing(4)
-        lbl_dh = QLabel("TAHMİNİ YILLIK PASİF GELİR")
-        lbl_dh.setStyleSheet(
-            f"color: {ACCENT_EMERALD}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; "
-            f"font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
+        self._lbl_div_cap = QLabel("TAHMİNİ YILLIK PASİF GELİR")
         self.lbl_total_div_year = QLabel("0,00 TL")
-        self.lbl_total_div_year.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 30px; font-weight: 800; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
         self.lbl_total_div_month = QLabel("Aylık Ortalama: 0,00 TL")
-        self.lbl_total_div_month.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 12.5px; font-weight: 600; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
-        left_col.addWidget(lbl_dh)
+        left_col.addWidget(self._lbl_div_cap)
         left_col.addWidget(self.lbl_total_div_year)
         left_col.addWidget(self.lbl_total_div_month)
         dh_lay.addLayout(left_col, 1)
 
-        btn_cal = QPushButton("BIST100 Temettü Takvimi  →")
-        btn_cal.setFixedHeight(36)
-        btn_cal.setCursor(Qt.PointingHandCursor)
-        btn_cal.setFocusPolicy(Qt.NoFocus)
-        btn_cal.setStyleSheet(self._GHOST_BTN_QSS)
-        btn_cal.clicked.connect(self.open_bist_calendar)
-        dh_lay.addWidget(btn_cal, 0, Qt.AlignVCenter)
+        self._btn_div_cal = QPushButton("BIST100 Temettü Takvimi  →")
+        self._btn_div_cal.setFixedHeight(36)
+        self._btn_div_cal.setCursor(Qt.PointingHandCursor)
+        self._btn_div_cal.setFocusPolicy(Qt.NoFocus)
+        self._btn_div_cal.clicked.connect(self.open_bist_calendar)
+        dh_lay.addWidget(self._btn_div_cal, 0, Qt.AlignVCenter)
         lay.addWidget(hero)
 
-        # Monthly Distribution Strip
-        lbl_cal = QLabel("TAHMİNİ AYLIK DAĞILIM")
-        lbl_cal.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; "
-            "padding-left: 2px; background: transparent; border: none;"
-        )
-        lay.addWidget(lbl_cal)
+        self._lbl_div_strip = QLabel("TAHMİNİ AYLIK DAĞILIM")
+        lay.addWidget(self._lbl_div_strip)
 
         self.cal_scroll = QScrollArea()
         self.cal_scroll.setWidgetResizable(True)
         self.cal_scroll.setFixedHeight(92)
-        self.cal_scroll.setStyleSheet(SCROLLAREA_QSS)
         self.cal_inner = QWidget()
         self.cal_inner.setStyleSheet("background: transparent;")
         self.cal_hbox = QHBoxLayout(self.cal_inner)
@@ -747,17 +682,12 @@ class FinanceApp(QMainWindow):
         self.cal_scroll.setWidget(self.cal_inner)
         lay.addWidget(self.cal_scroll)
 
-        # Dividend Breakdown Ledger
-        div_card = QFrame()
-        div_card.setObjectName("DivLedger")
-        div_card.setStyleSheet(
-            f"QFrame#DivLedger {{ background: {BG_SURFACE}; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; }}"
-        )
-        dc_lay = QVBoxLayout(div_card)
+        self._div_card = QFrame()
+        self._div_card.setObjectName("DivLedger")
+        dc_lay = QVBoxLayout(self._div_card)
         dc_lay.setContentsMargins(0, 0, 0, 0)
         self.div_scroll = QScrollArea()
         self.div_scroll.setWidgetResizable(True)
-        self.div_scroll.setStyleSheet(self._LEDGER_SCROLL_QSS)
         self.div_inner = QWidget()
         self.div_inner.setStyleSheet("background: transparent;")
         self.div_vbox = QVBoxLayout(self.div_inner)
@@ -766,23 +696,20 @@ class FinanceApp(QMainWindow):
         self.div_vbox.addStretch()
         self.div_scroll.setWidget(self.div_inner)
         dc_lay.addWidget(self.div_scroll)
-        lay.addWidget(div_card, 1)
+        lay.addWidget(self._div_card, 1)
 
         self.pages.addWidget(page)
 
     def _build_favorites_page(self):
         page = QWidget()
-        page.setStyleSheet(f"background: {BG_CANVAS};")
+        self._fav_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(28, 22, 28, 12)
         lay.setSpacing(16)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
-        lbl = QLabel("Takip Listem")
-        lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
+        self._lbl_fav_hdr = QLabel("Takip Listem")
         self.combo_fav_add = QComboBox()
         self.combo_fav_add.setEditable(True)
         self.combo_fav_add.setFixedHeight(36)
@@ -797,22 +724,18 @@ class FinanceApp(QMainWindow):
         btn_fav_add.setStyleSheet(self._PRIMARY_CTA_QSS)
         btn_fav_add.clicked.connect(self.add_manual_favorite)
 
-        hdr.addWidget(lbl)
+        hdr.addWidget(self._lbl_fav_hdr)
         hdr.addStretch()
         hdr.addWidget(self.combo_fav_add)
         hdr.addWidget(btn_fav_add)
         lay.addLayout(hdr)
 
-        card = QFrame()
-        card.setObjectName("FavLedger")
-        card.setStyleSheet(
-            f"QFrame#FavLedger {{ background: {BG_SURFACE}; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; }}"
-        )
-        cl = QVBoxLayout(card)
+        self._fav_card = QFrame()
+        self._fav_card.setObjectName("FavLedger")
+        cl = QVBoxLayout(self._fav_card)
         cl.setContentsMargins(0, 0, 0, 0)
         self.fav_scroll = QScrollArea()
         self.fav_scroll.setWidgetResizable(True)
-        self.fav_scroll.setStyleSheet(self._LEDGER_SCROLL_QSS)
         self.fav_inner = QWidget()
         self.fav_inner.setStyleSheet("background: transparent;")
         self.fav_vbox = QVBoxLayout(self.fav_inner)
@@ -821,49 +744,34 @@ class FinanceApp(QMainWindow):
         self.fav_vbox.addStretch()
         self.fav_scroll.setWidget(self.fav_inner)
         cl.addWidget(self.fav_scroll)
-        lay.addWidget(card, 1)
+        lay.addWidget(self._fav_card, 1)
 
         self.pages.addWidget(page)
 
     def _build_news_page(self):
         page = QWidget()
-        page.setStyleSheet(f"background: {BG_CANVAS};")
+        self._news_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(28, 22, 28, 12)
         lay.setSpacing(14)
 
-        # Header Row: Title + Count Pill + Search Box
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
-        lbl = QLabel("Hisse Haberleri")
-        lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
+        self._lbl_news_hdr = QLabel("Hisse Haberleri")
         self.lbl_news_count = QLabel("0")
         self.lbl_news_count.setVisible(False)
-        self.lbl_news_count.setStyleSheet(
-            f"background: rgba(56, 189, 248, 0.14); color: {ACCENT_CYAN}; "
-            "border: 1px solid rgba(56, 189, 248, 0.30); border-radius: 999px; "
-            f"padding: 2px 10px; font-size: 11px; font-weight: 800; font-family: {MONO_FONT};"
-        )
 
         self.inp_news_search = QLineEdit()
         self.inp_news_search.setPlaceholderText("Haber veya kaynak ara...")
         self.inp_news_search.setFixedSize(230, 34)
-        self.inp_news_search.setStyleSheet(
-            f"QLineEdit {{ background: {BG_SURFACE}; color: {TEXT_PRIMARY}; border: 1px solid rgba(255,255,255,0.09); "
-            f"border-radius: 9px; padding: 0 12px; font-size: 12px; font-family: {SANS_FONT}; }} "
-            f"QLineEdit:focus {{ border-color: {ACCENT_CYAN}; }}"
-        )
         self.inp_news_search.textChanged.connect(self._on_news_search_changed)
 
-        hdr.addWidget(lbl)
+        hdr.addWidget(self._lbl_news_hdr)
         hdr.addWidget(self.lbl_news_count, 0, Qt.AlignVCenter)
         hdr.addStretch()
         hdr.addWidget(self.inp_news_search)
         lay.addLayout(hdr)
 
-        # Dynamic Filter Pill Strip
         self.news_filter_bar = QWidget()
         self.news_filter_bar.setStyleSheet("background: transparent;")
         self.news_filter_lay = QHBoxLayout(self.news_filter_bar)
@@ -872,10 +780,8 @@ class FinanceApp(QMainWindow):
         self.news_filter_lay.addStretch()
         lay.addWidget(self.news_filter_bar)
 
-        # Scrollable Editorial Bento Container (Featured Card + 2-Column Grid)
         self.news_scroll = QScrollArea()
         self.news_scroll.setWidgetResizable(True)
-        self.news_scroll.setStyleSheet(self._LEDGER_SCROLL_QSS)
         self.news_inner = QWidget()
         self.news_inner.setStyleSheet("background: transparent;")
         self.news_vbox = QVBoxLayout(self.news_inner)
@@ -889,23 +795,19 @@ class FinanceApp(QMainWindow):
 
     def _build_assets_page(self):
         page = QWidget()
-        page.setStyleSheet(f"background: {BG_CANVAS};")
+        self._asset_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(28, 22, 28, 12)
         lay.setSpacing(16)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
-        lbl = QLabel("Döviz ve Değerli Madenler")
-        lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
-        btn_ocr = QPushButton("Görselden Aktar")
-        btn_ocr.setFixedHeight(36)
-        btn_ocr.setCursor(Qt.PointingHandCursor)
-        btn_ocr.setFocusPolicy(Qt.NoFocus)
-        btn_ocr.setStyleSheet(self._GHOST_BTN_QSS)
-        btn_ocr.clicked.connect(self.open_screenshot_import)
+        self._lbl_asset_hdr = QLabel("Döviz ve Değerli Madenler")
+        self._btn_ocr_asset = QPushButton("Görselden Aktar")
+        self._btn_ocr_asset.setFixedHeight(36)
+        self._btn_ocr_asset.setCursor(Qt.PointingHandCursor)
+        self._btn_ocr_asset.setFocusPolicy(Qt.NoFocus)
+        self._btn_ocr_asset.clicked.connect(self.open_screenshot_import)
 
         btn_add_a = QPushButton("+  Varlık Ekle")
         btn_add_a.setFixedHeight(36)
@@ -914,22 +816,18 @@ class FinanceApp(QMainWindow):
         btn_add_a.setStyleSheet(self._PRIMARY_CTA_QSS)
         btn_add_a.clicked.connect(self.add_asset_ui)
 
-        hdr.addWidget(lbl)
+        hdr.addWidget(self._lbl_asset_hdr)
         hdr.addStretch()
-        hdr.addWidget(btn_ocr)
+        hdr.addWidget(self._btn_ocr_asset)
         hdr.addWidget(btn_add_a)
         lay.addLayout(hdr)
 
-        card = QFrame()
-        card.setObjectName("AssetLedger")
-        card.setStyleSheet(
-            f"QFrame#AssetLedger {{ background: {BG_SURFACE}; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; }}"
-        )
-        cl = QVBoxLayout(card)
+        self._asset_card = QFrame()
+        self._asset_card.setObjectName("AssetLedger")
+        cl = QVBoxLayout(self._asset_card)
         cl.setContentsMargins(0, 0, 0, 0)
         self.asset_scroll = QScrollArea()
         self.asset_scroll.setWidgetResizable(True)
-        self.asset_scroll.setStyleSheet(self._LEDGER_SCROLL_QSS)
         self.asset_inner = QWidget()
         self.asset_inner.setStyleSheet("background: transparent;")
         self.asset_vbox = QVBoxLayout(self.asset_inner)
@@ -938,37 +836,29 @@ class FinanceApp(QMainWindow):
         self.asset_vbox.addStretch()
         self.asset_scroll.setWidget(self.asset_inner)
         cl.addWidget(self.asset_scroll)
-        lay.addWidget(card, 1)
+        lay.addWidget(self._asset_card, 1)
 
         self.pages.addWidget(page)
 
     def _build_market_page(self):
         page = QWidget()
-        page.setStyleSheet(f"background: {BG_CANVAS};")
+        self._mkt_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(28, 22, 28, 12)
         lay.setSpacing(14)
 
-        lbl = QLabel("Canlı Piyasa Verileri")
-        lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
-        )
-        lay.addWidget(lbl)
+        self._lbl_mkt_hdr = QLabel("Canlı Piyasa Verileri")
+        lay.addWidget(self._lbl_mkt_hdr)
 
-        mkt_scroll = QScrollArea()
-        mkt_scroll.setWidgetResizable(True)
-        mkt_scroll.setStyleSheet(SCROLLAREA_QSS)
-        mkt_inner = QWidget()
-        mkt_inner.setStyleSheet(f"background: {BG_CANVAS};")
-        mkt_lay = QVBoxLayout(mkt_inner)
+        self._mkt_scroll = QScrollArea()
+        self._mkt_scroll.setWidgetResizable(True)
+        self._mkt_inner = QWidget()
+        mkt_lay = QVBoxLayout(self._mkt_inner)
         mkt_lay.setContentsMargins(0, 4, 4, 10)
         mkt_lay.setSpacing(16)
 
-        lbl_fx = QLabel("DÖVİZ KURLARI")
-        lbl_fx.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; background: transparent; border: none;"
-        )
-        mkt_lay.addWidget(lbl_fx)
+        self._lbl_fx_sec = QLabel("DÖVİZ KURLARI")
+        mkt_lay.addWidget(self._lbl_fx_sec)
 
         self.forex_grid_widget = QWidget()
         self.forex_grid_widget.setStyleSheet("background: transparent;")
@@ -977,11 +867,8 @@ class FinanceApp(QMainWindow):
         self.forex_grid.setSpacing(10)
         mkt_lay.addWidget(self.forex_grid_widget)
 
-        lbl_mt = QLabel("ALTIN VE DEĞERLİ MADENLER")
-        lbl_mt.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; background: transparent; border: none;"
-        )
-        mkt_lay.addWidget(lbl_mt)
+        self._lbl_mt_sec = QLabel("ALTIN VE DEĞERLİ MADENLER")
+        mkt_lay.addWidget(self._lbl_mt_sec)
 
         self.metals_grid_widget = QWidget()
         self.metals_grid_widget.setStyleSheet("background: transparent;")
@@ -991,17 +878,286 @@ class FinanceApp(QMainWindow):
         mkt_lay.addWidget(self.metals_grid_widget)
         mkt_lay.addStretch()
 
-        mkt_scroll.setWidget(mkt_inner)
-        lay.addWidget(mkt_scroll, 1)
+        self._mkt_scroll.setWidget(self._mkt_inner)
+        lay.addWidget(self._mkt_scroll, 1)
         self.pages.addWidget(page)
 
-    # ── Navigation, Privacy Mode & Events ──
+    # ── Navigation, Settings Gear, Theme Engine, Privacy Mode & Events ──
 
     def switch_page(self, idx: int):
         if 0 <= idx < self.pages.count():
             self.pages.setCurrentIndex(idx)
+            is_settings = idx == getattr(self, "_settings_page_index", -1)
+            if not is_settings:
+                self._last_non_settings_idx = idx
+            if hasattr(self, "btn_settings"):
+                self.btn_settings.setChecked(is_settings)
+                self.btn_settings.update()
             for i, btn in enumerate(self._nav_buttons):
-                btn.set_active(i == idx)
+                btn.set_active((not is_settings) and (i == idx))
+
+    def open_settings(self):
+        if hasattr(self, "settings_page"):
+            self.settings_page.refresh_from_disk()
+            self.switch_page(self._settings_page_index)
+
+    def toggle_settings_page(self):
+        if self.pages.currentIndex() == getattr(self, "_settings_page_index", -1):
+            self.switch_page(self._last_non_settings_idx)
+        else:
+            self.open_settings()
+
+    def apply_theme(self, mode: str = None, initial: bool = False):
+        """Applies Dark ('dark') or Light ('light') color mode across the entire Plutus window live."""
+        t = set_active_theme(mode or get_theme()["mode"])
+        light = is_light_mode()
+
+        self.setStyleSheet(build_main_window_qss())
+        if self.centralWidget():
+            self.centralWidget().setStyleSheet(f"background: {t['bg_canvas']}; border-radius: 0;")
+        self.title_bar.apply_theme()
+
+        self._sidebar.setStyleSheet(
+            f"QFrame#LeftSidebar {{ background: {t['bg_sidebar']}; border: none; border-right: 1px solid {t['border_hairline']}; }}"
+        )
+        self._brand_lbl.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: 16px; font-weight: 900; letter-spacing: 3.2px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self._btn_search.setStyleSheet(
+            f"QPushButton {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 9px; }} "
+            f"QPushButton:hover {{ background: {t['bg_elevated']}; border-color: {t['accent_cyan']}; }}"
+        )
+        self._lbl_search_txt.setStyleSheet(
+            f"color: {t['text_muted']}; font-size: 12px; font-weight: 500; background: transparent; border: none;"
+        )
+        self._lbl_search_kbd.setStyleSheet(
+            f"color: {t['text_secondary']}; background: {t['ghost_bg']}; border: 1px solid {t['border_strong']}; "
+            f"border-radius: 5px; padding: 1px 6px; font-size: 10px; font-weight: 700; font-family: {MONO_FONT};"
+        )
+        self._rates_card.setStyleSheet(
+            f"QFrame {{ background: {t['bg_input'] if light else 'rgba(255, 255, 255, 0.025)'}; "
+            f"border: 1px solid {t['border_hairline']}; border-radius: 10px; }}"
+        )
+        self.lbl_live_clock.setStyleSheet(
+            f"color: {t['text_muted']}; font-size: 9.5px; font-weight: 600; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_live_rates.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 10.5px; font-weight: 700; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_last_sync.setStyleSheet(
+            f"color: {t['text_muted']}; font-size: 9.5px; font-weight: 600; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+
+        ghost_btn_qss = (
+            f"QPushButton {{ background: {t['ghost_bg']}; color: {t['ghost_fg']}; border: 1px solid {t['border_strong']}; "
+            f"border-radius: 9px; padding: 0 14px; font-size: 12px; font-weight: 600; font-family: {SANS_FONT}; }} "
+            f"QPushButton:hover {{ background: {t['ghost_hover']}; border-color: {t['accent_cyan']}; color: {t['text_primary']}; }}"
+        )
+        self.btn_refresh.setStyleSheet(ghost_btn_qss)
+        for nb in self._nav_buttons:
+            nb.update()
+        self.btn_settings.update()
+        self.btn_logout.update()
+        self._apply_live_badge_style(self._live_state)
+
+        for pg in (
+            self._stage_wrap, self.pages, self._port_page, self._div_page,
+            self._fav_page, self._news_page, self._asset_page, self._mkt_page, self._perf_wrap,
+        ):
+            pg.setStyleSheet(f"background: {t['bg_canvas']};")
+
+        # Portfolio Hero & Ledger
+        self._hero_card.setStyleSheet(
+            f"QFrame#HeroCard {{ background: {t['bg_surface']}; border: 1px solid {t['border_hairline']}; "
+            f"border-top: 1px solid {t['border_top_glow']}; border-radius: 14px; }}"
+        )
+        self._lbl_hero_cap.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_info.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: 32px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_total.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 12.5px; font-weight: 600; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self._curr_pill.setStyleSheet(
+            f"QFrame {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 9px; }}"
+        )
+        self._update_currency_button_styles()
+        self._btn_ocr_port.setStyleSheet(ghost_btn_qss)
+        self.btn_report_menu.setStyleSheet(ghost_btn_qss)
+        self.btn_privacy.update()
+
+        self.lbl_pos_count.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 12px; font-weight: 700; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        inp_qss = (
+            f"QLineEdit {{ background: {t['bg_surface']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; "
+            f"border-radius: 8px; padding: 0 12px; font-size: 12px; font-family: {SANS_FONT}; }} "
+            f"QLineEdit:focus {{ border-color: {t['accent_cyan']}; }}"
+        )
+        self.inp_port_filter.setStyleSheet(inp_qss)
+        apply_combo_view(self.combo_port_sort)
+        apply_combo_view(self.combo_fav_add)
+
+        ledger_card_qss = f"background: {t['bg_surface']}; border: 1px solid {t['border_hairline']}; border-radius: 14px;"
+        self._ledger_card.setStyleSheet(f"QFrame#LedgerCard {{ {ledger_card_qss} }}")
+        self._div_card.setStyleSheet(f"QFrame#DivLedger {{ {ledger_card_qss} }}")
+        self._fav_card.setStyleSheet(f"QFrame#FavLedger {{ {ledger_card_qss} }}")
+        self._asset_card.setStyleSheet(f"QFrame#AssetLedger {{ {ledger_card_qss} }}")
+
+        self._col_hdr.setStyleSheet(
+            f"QFrame {{ background: transparent; border: none; border-bottom: 1px solid {t['border_divider']}; }}"
+        )
+        hdr_qss = (
+            f"color: {t['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        for hl in self._col_hdr_labels:
+            hl.setStyleSheet(hdr_qss)
+
+        ledger_scroll_qss = f"QScrollArea {{ border: none; background: transparent; }} {build_scrollbar_qss()}"
+        for sc in (self.port_scroll, self.div_scroll, self.fav_scroll, self.news_scroll, self.asset_scroll):
+            sc.setStyleSheet(ledger_scroll_qss)
+        self.cal_scroll.setStyleSheet(build_scrollarea_qss())
+        self._mkt_scroll.setStyleSheet(build_scrollarea_qss())
+        self._mkt_inner.setStyleSheet(f"background: {t['bg_canvas']};")
+
+        # Dividends
+        self._div_hero.setStyleSheet(
+            f"QFrame#DivHero {{ background: {t['bg_surface']}; border: 1px solid rgba(16, 185, 129, 0.28); "
+            "border-top: 1px solid rgba(16, 185, 129, 0.45); border-radius: 14px; }"
+        )
+        self._lbl_div_cap.setStyleSheet(
+            f"color: {t['accent_emerald']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_total_div_year.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: 30px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_total_div_month.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: 12.5px; font-weight: 600; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        self._btn_div_cal.setStyleSheet(ghost_btn_qss)
+        self._lbl_div_strip.setStyleSheet(
+            f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; padding-left: 2px; background: transparent; border: none;"
+        )
+
+        page_hdr_qss = (
+            f"color: {t['text_primary']}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        for ph in (self._lbl_fav_hdr, self._lbl_news_hdr, self._lbl_asset_hdr, self._lbl_mkt_hdr, self._perf_hdr):
+            ph.setStyleSheet(page_hdr_qss)
+
+        self.lbl_news_count.setStyleSheet(
+            f"background: rgba(56, 189, 248, 0.14); color: {t['accent_cyan']}; "
+            "border: 1px solid rgba(56, 189, 248, 0.30); border-radius: 999px; "
+            f"padding: 2px 10px; font-size: 11px; font-weight: 800; font-family: {MONO_FONT};"
+        )
+        self.inp_news_search.setStyleSheet(inp_qss)
+        self._btn_ocr_asset.setStyleSheet(ghost_btn_qss)
+
+        sec_qss = f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; background: transparent; border: none;"
+        self._lbl_fx_sec.setStyleSheet(sec_qss)
+        self._lbl_mt_sec.setStyleSheet(sec_qss)
+
+        self.performance_tab.apply_theme()
+        self.settings_page.apply_theme()
+        if hasattr(self, "chat_widget"):
+            self.chat_widget.apply_theme()
+
+        if not initial and self.last_portfolio_data:
+            m = self.last_portfolio_data.get("market") or {}
+            self._render_all_views(self.last_portfolio_data, is_live_refresh=False)
+            self.populate_news(self._all_news)
+            self.populate_market(m.get("Döviz") or {}, m.get("Madenler") or {})
+
+    # ── Settings Page Signal Receivers ──
+
+    def _on_default_sort_setting_changed(self, sort_code: str):
+        self.portfolio_sort_mode = sort_code or "weight_desc"
+        idx = self.combo_port_sort.findData(self.portfolio_sort_mode)
+        if idx >= 0 and idx != self.combo_port_sort.currentIndex():
+            self.combo_port_sort.blockSignals(True)
+            self.combo_port_sort.setCurrentIndex(idx)
+            self.combo_port_sort.blockSignals(False)
+        if self.last_portfolio_data:
+            s = self.last_portfolio_data.get("summary", {})
+            self.populate_portfolio(
+                self.last_portfolio_data.get("details", []), s.get("total_value", 0), is_live_refresh=False
+            )
+
+    def _on_row_density_changed(self, density: str):
+        self._row_density = density if density in ("standard", "compact") else "standard"
+        if self.last_portfolio_data:
+            s = self.last_portfolio_data.get("summary", {})
+            self.populate_portfolio(
+                self.last_portfolio_data.get("details", []), s.get("total_value", 0), is_live_refresh=False
+            )
+
+    def _on_live_auto_setting_changed(self, enabled: bool):
+        self._live_enabled = bool(enabled)
+        if self._live_enabled:
+            self._apply_live_badge_style("connecting")
+            self._start_live_stream()
+        else:
+            self._stop_live_stream()
+            self._apply_live_badge_style("paused")
+
+    def _on_live_flash_setting_changed(self, enabled: bool):
+        self._live_flash_enabled = bool(enabled)
+
+    def _on_poll_interval_setting_changed(self, sec: int):
+        self._fallback_poll_sec = int(sec or 30)
+        self._fallback_poll_timer.setInterval(max(12_000, self._fallback_poll_sec * 1000))
+
+    def _on_ai_bubble_setting_changed(self, visible: bool):
+        if hasattr(self, "chat_widget"):
+            self.chat_widget.btn_bubble.setVisible(bool(visible))
+            if not visible and self.chat_widget.chat_frame.isVisible():
+                self.chat_widget.chat_frame.hide()
+
+    def _on_idle_lock_setting_changed(self, mins: int):
+        self._idle_lock_minutes = int(mins or 0)
+        self._last_user_activity_ts = time.monotonic()
+        if self._idle_lock_minutes > 0:
+            self._idle_check_timer.start()
+        else:
+            self._idle_check_timer.stop()
+
+    def _on_backup_restored(self):
+        cfg = get_user_settings()
+        self.base_currency = cfg.get("default_currency", "TRY")
+        self._row_density = cfg.get("row_density", "standard")
+        self.apply_theme(cfg.get("theme_mode", "dark"))
+        self.start_update()
+
+    def _on_history_repaired(self, rows: list):
+        if self.last_portfolio_data is not None:
+            self.last_portfolio_data["history_rows"] = list(rows or [])
+            div, sym = self._get_currency_divisor_and_symbol()
+            self.performance_tab.update_history_chart(rows or [], div, sym, self.base_currency)
+
+    def eventFilter(self, obj, event):
+        if self._idle_lock_minutes > 0 and event.type() in (
+            QEvent.MouseMove,
+            QEvent.MouseButtonPress,
+            QEvent.KeyPress,
+            QEvent.Wheel,
+        ):
+            self._last_user_activity_ts = time.monotonic()
+        return super().eventFilter(obj, event)
+
+    def _check_idle_lock(self):
+        if self._idle_lock_minutes <= 0 or not self.isVisible():
+            return
+        if (time.monotonic() - self._last_user_activity_ts) >= (self._idle_lock_minutes * 60.0):
+            self._idle_check_timer.stop()
+            self._stop_live_stream()
+            self.logged_out = True
+            self.close()
 
     def toggle_privacy_mode(self):
         self.privacy_mode = not self.privacy_mode
@@ -1032,7 +1188,7 @@ class FinanceApp(QMainWindow):
         self.close()
 
     def _logout(self):
-        uname = getattr(self.engine, "username", "") if self.engine else ""
+        uname = get_current_user()
         dlg = LogoutDialog(self, username=uname)
         if dlg.exec_() == LogoutDialog.Accepted:
             self._stop_live_stream()
@@ -1040,6 +1196,11 @@ class FinanceApp(QMainWindow):
             self.close()
 
     def closeEvent(self, event):
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.removeEventFilter(self)
+        if hasattr(self, "_idle_check_timer"):
+            self._idle_check_timer.stop()
         self._stop_live_stream()
         for ch in self.findChildren(ChartDialog):
             ch.close()
@@ -1065,7 +1226,9 @@ class FinanceApp(QMainWindow):
         elif action == "edit":
             self.edit_stock_by_ticker(str(val))
         elif action == "cmd":
-            if val == "import_screenshot":
+            if val == "open_settings":
+                self.open_settings()
+            elif val == "import_screenshot":
                 self.open_screenshot_import()
             elif val == "add_stock":
                 self.add_stock_ui()
@@ -1083,15 +1246,16 @@ class FinanceApp(QMainWindow):
             self.switch_page(int(val))
 
     def _update_currency_button_styles(self):
+        t = get_theme()
         active_qss = (
-            "QPushButton { background: rgba(14, 165, 233, 0.22); color: #38BDF8; "
-            "border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; "
+            f"QPushButton {{ background: rgba(14, 165, 233, 0.18); color: {t['accent_cyan']}; "
+            f"border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 6px; "
             f"padding: 0px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
         )
         idle_qss = (
-            "QPushButton { background: transparent; color: #94A3B8; border: none; "
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; "
             f"border-radius: 6px; padding: 0px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ background: {BG_ELEVATED}; color: #F8FAFC; }}"
+            f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }}"
         )
         for code, btn in self.currency_buttons.items():
             btn.setStyleSheet(active_qss if code == self.base_currency else idle_qss)
@@ -1133,9 +1297,10 @@ class FinanceApp(QMainWindow):
 
     def _format_hero_balance_html(self, val_tl) -> str:
         """Renders editorial bank-grade balance HTML with full-weight integer & muted smaller decimals."""
+        t = get_theme()
         div, sym = self._get_currency_divisor_and_symbol()
         if self.privacy_mode:
-            return f"<span style='color:{TEXT_PRIMARY};'>••••••</span><span style='font-size:18px; color:{TEXT_SECONDARY}; font-weight:600;'> {sym}</span>"
+            return f"<span style='color:{t['text_primary']};'>••••••</span><span style='font-size:18px; color:{t['text_secondary']}; font-weight:600;'> {sym}</span>"
         val_d = to_decimal(val_tl, "0")
         div_d = to_decimal(div, "1")
         converted = (val_d / div_d) if div_d > Decimal("0") else Decimal("0")
@@ -1144,10 +1309,10 @@ class FinanceApp(QMainWindow):
         if "," in formatted:
             whole, frac = formatted.rsplit(",", 1)
             return (
-                f"<span style='color:{TEXT_PRIMARY};'>{whole}</span>"
-                f"<span style='font-size:18px; color:{TEXT_SECONDARY}; font-weight:600;'>,{frac} {sym}</span>"
+                f"<span style='color:{t['text_primary']};'>{whole}</span>"
+                f"<span style='font-size:18px; color:{t['text_secondary']}; font-weight:600;'>,{frac} {sym}</span>"
             )
-        return f"<span style='color:{TEXT_PRIMARY};'>{formatted}</span><span style='font-size:18px; color:{TEXT_SECONDARY};'> {sym}</span>"
+        return f"<span style='color:{t['text_primary']};'>{formatted}</span><span style='font-size:18px; color:{t['text_secondary']};'> {sym}</span>"
 
     # ── Data Update & Rendering ──
 
@@ -1282,7 +1447,7 @@ class FinanceApp(QMainWindow):
 
         now_m = time.monotonic()
         # When WS is live, only run a quiet 60s sync for symbols that rarely push ticks (e.g. SI=F, CHFTRY=X)
-        min_interval = 58.0 if self._live_state == "live" else 23.0
+        min_interval = 58.0 if self._live_state == "live" else max(12.0, float(self._fallback_poll_sec) - 2.0)
         if (now_m - self._last_poll_ts) < min_interval:
             return
         self._last_poll_ts = now_m
@@ -1340,15 +1505,16 @@ class FinanceApp(QMainWindow):
         gold_rate = float(to_decimal(mtl_map.get("Gram Altın", 0), "0"))
         self.lbl_live_rates.setText(f"USD {_format_tr_decimal(usd_rate, 2)} ₺ • Gr {_format_tr_decimal(gold_rate, 0)} ₺")
 
+        t = get_theme()
         self.lbl_info.setText(self._format_hero_balance_html(total_hisse_dec))
         net_val_txt = self.format_currency(total_hisse_dec + total_asset_dec)
         self.lbl_total.setText(
-            f"<span style='color:{TEXT_MUTED};'>Net Varlık</span>&nbsp;&nbsp;"
-            f"<span style='color:#CBD5E1; font-family:{MONO_FONT}; font-weight:700;'>{net_val_txt}</span>"
+            f"<span style='color:{t['text_muted']};'>Net Varlık</span>&nbsp;&nbsp;"
+            f"<span style='color:{t['text_primary']}; font-family:{MONO_FONT}; font-weight:700;'>{net_val_txt}</span>"
         )
         if details:
             pl_pos = total_pl_dec >= Decimal("0")
-            pl_clr = ACCENT_EMERALD if pl_pos else "#EF4444"
+            pl_clr = t["accent_emerald"] if pl_pos else t["accent_crimson"]
             pl_bg = "rgba(16, 185, 129, 0.12)" if pl_pos else "rgba(239, 68, 68, 0.12)"
             pct_str = f"+%{_format_tr_decimal(abs(total_pl_pct), 2)}" if pl_pos else f"-%{_format_tr_decimal(abs(total_pl_pct), 2)}"
             pl_money = self.format_currency(total_pl_dec, signed=True)
@@ -1379,7 +1545,12 @@ class FinanceApp(QMainWindow):
             price_f = float(price_d)
             prev_seen = self._previous_prices.get(ticker)
             flash_dir = 0
-            if (nt in changed_keys or ticker in changed_keys) and prev_seen is not None and abs(price_f - prev_seen) > 1e-4:
+            if (
+                self._live_flash_enabled
+                and (nt in changed_keys or ticker in changed_keys)
+                and prev_seen is not None
+                and abs(price_f - prev_seen) > 1e-4
+            ):
                 flash_dir = 1 if price_f > prev_seen else -1
             self._previous_prices[ticker] = price_f
 
@@ -1417,7 +1588,7 @@ class FinanceApp(QMainWindow):
             chg_txt = f"+%{_format_tr_decimal(abs(change), 2)}" if change >= 0 else f"-%{_format_tr_decimal(abs(change), 2)}"
             pf = float(price_d)
             prev_seen = self._previous_prices.get(f"fav:{nt}")
-            fdir = (1 if pf > prev_seen else -1) if (prev_seen is not None and abs(pf - prev_seen) > 1e-4) else 0
+            fdir = (1 if pf > prev_seen else -1) if (self._live_flash_enabled and prev_seen is not None and abs(pf - prev_seen) > 1e-4) else 0
             self._previous_prices[f"fav:{nt}"] = pf
             row.update_live_quote(self.format_currency(price_d, maskable=False), chg_txt, change >= 0, flash_direction=fdir)
 
@@ -1435,7 +1606,7 @@ class FinanceApp(QMainWindow):
             sub_txt = f"Miktar: {qty_txt}  •  Birim: {self.format_currency(unit_d, maskable=False)}"
             uf = float(unit_d)
             prev_u = self._previous_market_prices.get(a_name)
-            fdir = (1 if uf > prev_u else -1) if (prev_u is not None and abs(uf - prev_u) > 1e-6) else 0
+            fdir = (1 if uf > prev_u else -1) if (self._live_flash_enabled and prev_u is not None and abs(uf - prev_u) > 1e-6) else 0
             row.update_live_quote(sub_txt, self.format_currency(total_d), flash_direction=fdir)
 
         # 5. Patch Piyasalar live price tiles in-place
@@ -1452,8 +1623,8 @@ class FinanceApp(QMainWindow):
             mf = float(m_val)
             prev_m = self._previous_market_prices.get(m_name)
             val_lbl.setText(f"{_format_tr_decimal(mf, decs)} TL" if mf else "—")
-            if prev_m is not None and abs(mf - prev_m) > 1e-6:
-                clr = ACCENT_EMERALD if mf > prev_m else "#EF4444"
+            if self._live_flash_enabled and prev_m is not None and abs(mf - prev_m) > 1e-6:
+                clr = t["accent_emerald"] if mf > prev_m else t["accent_crimson"]
                 val_lbl.setStyleSheet(
                     f"color: {clr}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
                 )
@@ -1461,7 +1632,7 @@ class FinanceApp(QMainWindow):
                     450,
                     lambda lbl=val_lbl: (
                         lbl.setStyleSheet(
-                            f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+                            f"color: {get_theme()['text_primary']}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
                         )
                         if not sip.isdeleted(lbl)
                         else None
@@ -1499,16 +1670,17 @@ class FinanceApp(QMainWindow):
             unit_p = to_decimal(fx_map.get(name, mtl_map.get(name, 0)), "0")
             total_asset_dec += to_decimal(qty, "0") * unit_p
 
+        t = get_theme()
         self.lbl_info.setText(self._format_hero_balance_html(total_hisse_dec))
         net_val_txt = self.format_currency(total_hisse_dec + total_asset_dec)
         self.lbl_total.setText(
-            f"<span style='color:{TEXT_MUTED};'>Net Varlık</span>&nbsp;&nbsp;"
-            f"<span style='color:#CBD5E1; font-family:{MONO_FONT}; font-weight:700;'>{net_val_txt}</span>"
+            f"<span style='color:{t['text_muted']};'>Net Varlık</span>&nbsp;&nbsp;"
+            f"<span style='color:{t['text_primary']}; font-family:{MONO_FONT}; font-weight:700;'>{net_val_txt}</span>"
         )
 
         if details:
             pl_pos = total_pl_dec >= Decimal("0")
-            pl_clr = ACCENT_EMERALD if pl_pos else "#EF4444"
+            pl_clr = t["accent_emerald"] if pl_pos else t["accent_crimson"]
             pl_bg = "rgba(16, 185, 129, 0.12)" if pl_pos else "rgba(239, 68, 68, 0.12)"
             sign = "+" if pl_pos else ""
             pct_str = f"{sign}%{_format_tr_decimal(abs(total_pl_pct), 2)}" if pl_pos else f"-%{_format_tr_decimal(abs(total_pl_pct), 2)}"
@@ -1530,6 +1702,8 @@ class FinanceApp(QMainWindow):
         if is_live_refresh:
             self.populate_news(news)
             self.populate_market(fx_map, mtl_map)
+            if hasattr(self, "settings_page"):
+                self.settings_page.refresh_from_disk()
 
         div, sym = self._get_currency_divisor_and_symbol()
         self.performance_tab.update_kpis(details, self.format_currency)
@@ -1617,7 +1791,7 @@ class FinanceApp(QMainWindow):
             price_f = float(price_d)
             prev_seen = self._previous_prices.get(ticker)
             flash_dir = 0
-            if is_live_refresh and prev_seen is not None and abs(price_f - prev_seen) > 1e-4:
+            if is_live_refresh and self._live_flash_enabled and prev_seen is not None and abs(price_f - prev_seen) > 1e-4:
                 flash_dir = 1 if price_f > prev_seen else -1
             if is_live_refresh:
                 self._previous_prices[ticker] = price_f
@@ -1654,10 +1828,11 @@ class FinanceApp(QMainWindow):
                 pl_text=pl_text,
                 pl_positive=pl_pos,
                 weight_pct=port_pct,
-                weight_color=ACCENT_CYAN,
+                weight_color=get_theme()["accent_cyan"],
                 tooltip_text=tooltip,
                 show_divider=(idx < last_idx),
                 flash_direction=flash_dir,
+                compact=(self._row_density == "compact"),
                 parent=self.port_inner,
             )
             row.chart_requested.connect(lambda t: ChartDialog(self.engine, t, self))
@@ -1725,6 +1900,7 @@ class FinanceApp(QMainWindow):
             for m_idx in m_indices:
                 calendar_data[months[m_idx]].append({"name": clean, "val": per_tranche})
 
+        t = get_theme()
         for m in months:
             items = calendar_data[m]
             if not items:
@@ -1733,19 +1909,19 @@ class FinanceApp(QMainWindow):
             cal_card = QFrame()
             cal_card.setFixedSize(148, 76)
             cal_card.setStyleSheet(
-                f"QFrame {{ background: {BG_SURFACE}; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }} "
-                f"QFrame:hover {{ background: {BG_ELEVATED}; border-color: rgba(16,185,129,0.45); }}"
+                f"QFrame {{ background: {t['bg_surface']}; border: 1px solid {t['border_hairline']}; border-radius: 10px; }} "
+                f"QFrame:hover {{ background: {t['bg_elevated']}; border-color: rgba(16,185,129,0.45); }}"
             )
             c_lay = QVBoxLayout(cal_card)
             c_lay.setContentsMargins(12, 9, 12, 9)
             c_lay.setSpacing(2)
             lbl_m = QLabel(m)
-            lbl_m.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 9.5px; font-weight: 700; letter-spacing: 1px; border: none; background: transparent;")
+            lbl_m.setStyleSheet(f"color: {t['text_muted']}; font-size: 9.5px; font-weight: 700; letter-spacing: 1px; border: none; background: transparent;")
             lbl_val = QLabel(self.format_currency(total_m, decimals=0 if self.base_currency == "TRY" else 2))
-            lbl_val.setStyleSheet(f"color: {ACCENT_EMERALD}; font-size: 13px; font-weight: 800; font-family: {MONO_FONT}; border: none; background: transparent;")
+            lbl_val.setStyleSheet(f"color: {t['accent_emerald']}; font-size: 13px; font-weight: 800; font-family: {MONO_FONT}; border: none; background: transparent;")
             comps = ", ".join(i["name"] for i in items[:2]) + (f" +{len(items) - 2}" if len(items) > 2 else "")
             lbl_c = QLabel(comps)
-            lbl_c.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; border: none; background: transparent;")
+            lbl_c.setStyleSheet(f"color: {t['text_secondary']}; font-size: 10px; border: none; background: transparent;")
             c_lay.addWidget(lbl_m)
             c_lay.addWidget(lbl_val)
             c_lay.addWidget(lbl_c)
@@ -1760,9 +1936,9 @@ class FinanceApp(QMainWindow):
             pay_pct = float((ann_div_d / tot_div_d) * Decimal("100")) if tot_div_d > Decimal("0") else 0.0
 
             row = QFrame()
-            border_b = "border-bottom: 1px solid rgba(255,255,255,0.06);" if idx < last_idx else "border-bottom: none;"
+            border_b = f"border-bottom: 1px solid {t['border_divider']};" if idx < last_idx else "border-bottom: none;"
             row.setFixedHeight(64)
-            row.setStyleSheet(f"QFrame {{ background: transparent; border: none; {border_b} }} QFrame:hover {{ background: #171E2B; }}")
+            row.setStyleSheet(f"QFrame {{ background: transparent; border: none; {border_b} }} QFrame:hover {{ background: {t['row_hover']}; }}")
             rl = QHBoxLayout(row)
             rl.setContentsMargins(18, 10, 18, 10)
             rl.setSpacing(14)
@@ -1770,18 +1946,18 @@ class FinanceApp(QMainWindow):
             rl.addWidget(MonogramAvatar(clean, size=36, parent=row))
             left_col = QVBoxLayout()
             left_col.setSpacing(2)
-            left_col.addWidget(QLabel(clean, styleSheet=f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"))
-            left_col.addWidget(QLabel(f"Temettü Verimi: %{_format_tr_decimal(yield_val, 2)}  •  Gelir Payı: %{_format_tr_decimal(pay_pct, 1)}", styleSheet=f"color: {TEXT_SECONDARY}; font-size: 11px; background: transparent; border: none;"))
+            left_col.addWidget(QLabel(clean, styleSheet=f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"))
+            left_col.addWidget(QLabel(f"Temettü Verimi: %{_format_tr_decimal(yield_val, 2)}  •  Gelir Payı: %{_format_tr_decimal(pay_pct, 1)}", styleSheet=f"color: {t['text_secondary']}; font-size: 11px; background: transparent; border: none;"))
             rl.addLayout(left_col, 1)
 
             right_col = QVBoxLayout()
             right_col.setSpacing(2)
             lbl_y = QLabel(f"{self.format_currency(ann_div_d)} / yıl")
             lbl_y.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            lbl_y.setStyleSheet(f"color: {ACCENT_EMERALD}; font-size: 13.5px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
+            lbl_y.setStyleSheet(f"color: {t['accent_emerald']}; font-size: 13.5px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
             lbl_mo = QLabel(f"Aylık {self.format_currency(mon_div_d)}")
             lbl_mo.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            lbl_mo.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-family: {MONO_FONT}; background: transparent; border: none;")
+            lbl_mo.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-family: {MONO_FONT}; background: transparent; border: none;")
             right_col.addWidget(lbl_y)
             right_col.addWidget(lbl_mo)
             rl.addLayout(right_col)
@@ -1875,10 +2051,11 @@ class FinanceApp(QMainWindow):
                 w.deleteLater()
 
     def _make_price_tile(self, name: str, value, decimals: int, is_metal: bool) -> QFrame:
+        t = get_theme()
         tile = QFrame()
         tile.setStyleSheet(
-            f"QFrame {{ background: {BG_SURFACE}; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; }} "
-            f"QFrame:hover {{ background: {BG_ELEVATED}; border-color: rgba(56,189,248,0.40); }}"
+            f"QFrame {{ background: {t['bg_surface']}; border: 1px solid {t['border_hairline']}; border-radius: 12px; }} "
+            f"QFrame:hover {{ background: {t['bg_elevated']}; border-color: {t['accent_cyan']}; }}"
         )
         lay = QHBoxLayout(tile)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -1891,9 +2068,9 @@ class FinanceApp(QMainWindow):
 
         v = QVBoxLayout()
         v.setSpacing(2)
-        v.addWidget(QLabel(name, styleSheet=f"color: {TEXT_SECONDARY}; font-size: 11.5px; font-weight: 600; background: transparent; border: none;"))
+        v.addWidget(QLabel(name, styleSheet=f"color: {t['text_secondary']}; font-size: 11.5px; font-weight: 600; background: transparent; border: none;"))
         val_txt = f"{_format_tr_decimal(float(value), decimals)} TL" if value else "—"
-        val_lbl = QLabel(val_txt, styleSheet=f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
+        val_lbl = QLabel(val_txt, styleSheet=f"color: {t['text_primary']}; font-size: 15px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
         v.addWidget(val_lbl)
         lay.addLayout(v, 1)
         self._market_tile_labels[name] = (val_lbl, decimals)
@@ -1980,16 +2157,19 @@ class FinanceApp(QMainWindow):
         self._render_filtered_news()
 
     def _sync_news_filter_styles(self):
+        t = get_theme()
+        light = is_light_mode()
         act_qss = (
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            "stop:0 rgba(56, 189, 248, 0.22), stop:1 rgba(139, 92, 246, 0.22)); "
-            "color: #F8FAFC; border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 7px; "
+            f"stop:0 {'rgba(2, 132, 199, 0.16)' if light else 'rgba(56, 189, 248, 0.22)'}, "
+            f"stop:1 {'rgba(124, 58, 237, 0.16)' if light else 'rgba(139, 92, 246, 0.22)'}); "
+            f"color: {t['text_primary']}; border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 7px; "
             f"padding: 0 12px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
         )
         idle_qss = (
-            f"QPushButton {{ background: {BG_SURFACE}; color: #94A3B8; border: 1px solid rgba(255,255,255,0.08); "
+            f"QPushButton {{ background: {t['bg_surface']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
             f"border-radius: 7px; padding: 0 12px; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { color: #F8FAFC; border-color: rgba(56, 189, 248, 0.35); }"
+            f"QPushButton:hover {{ color: {t['text_primary']}; border-color: {t['accent_cyan']}; }}"
         )
         for k, b in self._news_filter_btns.items():
             b.setStyleSheet(act_qss if k == self._news_filter else idle_qss)
@@ -2069,6 +2249,8 @@ class FinanceApp(QMainWindow):
             self.news_vbox.insertWidget(0, lbl)
             return
 
+        t = get_theme()
+        light = is_light_mode()
         # ── Featured Top News Card ──
         feat = filtered[0]
         f_tick = str(feat.get("ticker", "?")).replace(".IS", "").upper()
@@ -2077,17 +2259,19 @@ class FinanceApp(QMainWindow):
         f_link = str(feat.get("link", "") or "")
         f_age = self._format_news_age_tr(feat.get("pub_timestamp", 0))
         f_fg, f_bg = self._news_ticker_colors(f_tick)
+        if light:
+            f_fg, f_bg = t["accent_cyan"], "rgba(2, 132, 199, 0.12)"
 
         feat_card = QFrame()
         feat_card.setObjectName("FeaturedNewsCard")
         feat_card.setCursor(Qt.PointingHandCursor)
         feat_card.setStyleSheet(
-            "QFrame#FeaturedNewsCard { "
-            "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #151C2B, stop:1 #101520); "
-            "border: 1px solid rgba(255, 255, 255, 0.09); "
-            "border-top: 1px solid rgba(255, 255, 255, 0.16); "
-            f"border-left: 3px solid {ACCENT_CYAN}; border-radius: 13px; }} "
-            "QFrame#FeaturedNewsCard:hover { background: #192235; border-color: rgba(56, 189, 248, 0.42); }"
+            f"QFrame#FeaturedNewsCard {{ "
+            f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['bg_card_top']}, stop:1 {t['bg_card_bot']}); "
+            f"border: 1px solid {t['border_hairline']}; "
+            f"border-top: 1px solid {t['border_top_glow']}; "
+            f"border-left: 3px solid {t['accent_cyan']}; border-radius: 13px; }} "
+            f"QFrame#FeaturedNewsCard:hover {{ background: {t['bg_elevated']}; border-color: {t['accent_cyan']}; }}"
         )
         feat_card.mousePressEvent = lambda e, u=f_link: self._open_news_url(u) if e.button() == Qt.LeftButton else None
         fl = QVBoxLayout(feat_card)
@@ -2103,11 +2287,11 @@ class FinanceApp(QMainWindow):
         )
         b_tag = QLabel("ÖNE ÇIKAN")
         b_tag.setStyleSheet(
-            "background: rgba(139, 92, 246, 0.18); color: #C4B5FD; border-radius: 6px; padding: 2px 8px; "
+            f"background: rgba(139, 92, 246, 0.16); color: {t['accent_violet']}; border-radius: 6px; padding: 2px 8px; "
             f"font-family: {SANS_FONT}; font-size: 9.5px; font-weight: 800; letter-spacing: 0.6px; border: none;"
         )
         f_meta = QLabel(f"{f_source}  •  {f_age}" if f_age else f_source)
-        f_meta.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; background: transparent; border: none;")
+        f_meta.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-weight: 600; background: transparent; border: none;")
         ft_row.addWidget(b_ft)
         ft_row.addWidget(b_tag)
         ft_row.addStretch()
@@ -2117,7 +2301,7 @@ class FinanceApp(QMainWindow):
         f_head = QLabel(f_title)
         f_head.setWordWrap(True)
         f_head.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 14.5px; font-weight: 800; font-family: {SANS_FONT}; "
+            f"color: {t['text_primary']}; font-size: 14.5px; font-weight: 800; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         fl.addWidget(f_head)
@@ -2125,7 +2309,7 @@ class FinanceApp(QMainWindow):
         f_foot = QHBoxLayout()
         f_foot.addStretch()
         lbl_f_go = QLabel("Habere Git  ↗")
-        lbl_f_go.setStyleSheet(f"color: {ACCENT_CYAN}; font-size: 11px; font-weight: 700; background: transparent; border: none;")
+        lbl_f_go.setStyleSheet(f"color: {t['accent_cyan']}; font-size: 11px; font-weight: 700; background: transparent; border: none;")
         f_foot.addWidget(lbl_f_go)
         fl.addLayout(f_foot)
         self.news_vbox.insertWidget(self.news_vbox.count() - 1, feat_card)
@@ -2142,12 +2326,12 @@ class FinanceApp(QMainWindow):
             grid.setColumnStretch(1, 1)
 
             card_qss = (
-                "QFrame#NewsBentoCard { "
-                "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
-                "border: 1px solid rgba(255, 255, 255, 0.08); "
-                "border-top: 1px solid rgba(255, 255, 255, 0.13); "
+                f"QFrame#NewsBentoCard {{ "
+                f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['bg_card_top']}, stop:1 {t['bg_card_bot']}); "
+                f"border: 1px solid {t['border_hairline']}; "
+                f"border-top: 1px solid {t['border_top_glow']}; "
                 "border-radius: 12px; } "
-                "QFrame#NewsBentoCard:hover { background: #182132; border-color: rgba(56, 189, 248, 0.36); }"
+                f"QFrame#NewsBentoCard:hover {{ background: {t['bg_elevated']}; border-color: {t['accent_cyan']}; }}"
             )
 
             for idx, item in enumerate(rest):
@@ -2157,6 +2341,8 @@ class FinanceApp(QMainWindow):
                 link = str(item.get("link", "") or "")
                 age_str = self._format_news_age_tr(item.get("pub_timestamp", 0))
                 t_fg, t_bg = self._news_ticker_colors(tick)
+                if light:
+                    t_fg, t_bg = t["accent_cyan"], "rgba(2, 132, 199, 0.12)"
 
                 card = QFrame(grid_wrap)
                 card.setObjectName("NewsBentoCard")
@@ -2177,7 +2363,7 @@ class FinanceApp(QMainWindow):
                     f"font-family: {MONO_FONT}; font-size: 10px; font-weight: 800; border: none;"
                 )
                 ld = QLabel(age_str)
-                ld.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 600; background: transparent; border: none;")
+                ld.setStyleSheet(f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 600; background: transparent; border: none;")
                 top.addWidget(tb)
                 top.addStretch()
                 top.addWidget(ld)
@@ -2186,16 +2372,16 @@ class FinanceApp(QMainWindow):
                 lt = QLabel(title)
                 lt.setWordWrap(True)
                 lt.setStyleSheet(
-                    f"color: #E2E8F0; font-size: 12.5px; font-weight: 700; font-family: {SANS_FONT}; "
+                    f"color: {t['text_primary']}; font-size: 12.5px; font-weight: 700; font-family: {SANS_FONT}; "
                     "background: transparent; border: none;"
                 )
                 cl.addWidget(lt, 1)
 
                 bot = QHBoxLayout()
                 ls = QLabel(source)
-                ls.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 600; background: transparent; border: none;")
+                ls.setStyleSheet(f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 600; background: transparent; border: none;")
                 lo = QLabel("Oku ↗")
-                lo.setStyleSheet(f"color: {ACCENT_CYAN}; font-size: 10.5px; font-weight: 700; background: transparent; border: none;")
+                lo.setStyleSheet(f"color: {t['accent_cyan']}; font-size: 10.5px; font-weight: 700; background: transparent; border: none;")
                 bot.addWidget(ls)
                 bot.addStretch()
                 bot.addWidget(lo)
@@ -2334,6 +2520,8 @@ class FinanceApp(QMainWindow):
         )
         if ok and key:
             save_gemini_api_key(key)
+            if hasattr(self, "settings_page"):
+                self.settings_page.refresh_from_disk()
             PlutusMessageDialog.show_message(self, "Başarılı", "Plutus AI API anahtarınız güvenle kaydedildi.", level="success")
 
     def export_portfolio(self, mode: str):
@@ -2358,15 +2546,16 @@ class FinanceApp(QMainWindow):
         if success:
             self.lbl_last_sync.setText(f"{label} raporu hazır")
             PlutusMessageDialog.show_message(self, "Rapor Hazır", f"{label} raporu başarıyla oluşturuldu:\n{msg}", level="success")
-            try:
-                if sys.platform == "win32":
-                    os.startfile(msg)
-                elif sys.platform == "darwin":
-                    subprocess.Popen(["open", msg])
-                else:
-                    subprocess.Popen(["xdg-open", msg])
-            except Exception:
-                pass
+            if get_user_settings().get("auto_open_exports", True):
+                try:
+                    if sys.platform == "win32":
+                        os.startfile(msg)
+                    elif sys.platform == "darwin":
+                        subprocess.Popen(["open", msg])
+                    else:
+                        subprocess.Popen(["xdg-open", msg])
+                except Exception:
+                    pass
         else:
             self.lbl_last_sync.setText(f"{label} rapor hatası")
             PlutusMessageDialog.show_message(self, "Rapor Hatası", f"Hata oluştu:\n{msg}", level="error")

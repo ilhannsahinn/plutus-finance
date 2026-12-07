@@ -13,9 +13,17 @@ import threading
 from PyQt5 import sip
 from PyQt5.QtCore import QThread, pyqtSignal
 
+from datetime import datetime
 from core.paths import get_logger
 from core.portfolio_math import to_decimal
-from ui.config import BIST100_TICKERS, get_current_user_id, load_app_data
+from ui.config import (
+    BIST100_TICKERS,
+    get_current_user_id,
+    get_default_export_dir,
+    get_user_settings,
+    load_app_data,
+)
+import os
 import reporting
 
 _LOGGER = get_logger("plutus.ui.workers")
@@ -238,8 +246,14 @@ class AIChatWorker(QThread):
             if not self.engine:
                 self.response_ready.emit("Finans motoru başlatılamadı.")
                 return
+            cfg = get_user_settings()
             res = self.engine.ask_ai_assistant(
-                self.msg, self.api_key, self.image_path, portfolio_context=self.portfolio_context
+                self.msg,
+                self.api_key,
+                self.image_path,
+                portfolio_context=self.portfolio_context,
+                model_tier=cfg.get("ai_model_tier", "flash"),
+                perspective=cfg.get("ai_perspective", "balanced"),
             )
             if not self.isInterruptionRequested():
                 self.response_ready.emit(res)
@@ -275,8 +289,13 @@ class AIAnalysisWorker(QThread):
             if not self.engine:
                 self.report_ready.emit(self.request_id, self.ticker, "Finans motoru başlatılamadı.", {})
                 return
+            cfg = get_user_settings()
             bundle = self.engine.get_ai_recommendation_bundle(
-                self.ticker, self.api_key, progress_cb=self._on_stage
+                self.ticker,
+                self.api_key,
+                progress_cb=self._on_stage,
+                model_tier=cfg.get("ai_model_tier", "flash"),
+                perspective=cfg.get("ai_perspective", "balanced"),
             )
             if not self.isInterruptionRequested():
                 self.report_ready.emit(
@@ -297,24 +316,167 @@ class ExportReportWorker(QThread):
     """Runs ReportLab PDF and openpyxl Excel generation off the main GUI thread (Rule 2)."""
     export_ready = pyqtSignal(str, bool, str)
 
-    def __init__(self, mode: str, details: list, summary: dict, parent=None):
+    def __init__(self, mode: str, details: list, summary: dict, parent=None, filepath: str = None, custom_title: str = None):
         super().__init__(parent)
         self.mode = mode
         self.details = list(details or [])
         self.summary = dict(summary or {})
+        self.filepath = filepath
+        self.custom_title = custom_title
 
     def run(self):
         try:
+            cfg = get_user_settings()
+            title = self.custom_title if self.custom_title is not None else cfg.get("report_title", "")
+            target_path = self.filepath
+            if not target_path:
+                out_dir = get_default_export_dir()
+                ext = "pdf" if self.mode == "pdf" else "xlsx"
+                target_path = os.path.join(
+                    out_dir,
+                    f"plutus_portfoy_raporu_{datetime.now().strftime('%Y%m%d_%H%M')}.{ext}",
+                )
             if self.mode == "pdf":
-                ok, msg = reporting.export_to_pdf(self.details, self.summary)
+                ok, msg = reporting.export_to_pdf(self.details, self.summary, filepath=target_path, custom_title=title)
             else:
-                ok, msg = reporting.export_to_excel(self.details, self.summary)
+                ok, msg = reporting.export_to_excel(self.details, self.summary, filepath=target_path, custom_title=title)
             if not self.isInterruptionRequested():
                 self.export_ready.emit(self.mode, ok, msg)
         except Exception as e:
             _LOGGER.error(f"ExportReportWorker error ({self.mode}): {e}")
             if not self.isInterruptionRequested():
                 self.export_ready.emit(self.mode, False, f"Rapor oluşturulamadı: {e}")
+
+
+class ApiKeyTestWorker(QThread):
+    """Verifies Gemini API key connectivity off the GUI thread (Rule 2)."""
+    test_finished = pyqtSignal(bool, str)
+
+    def __init__(self, engine, api_key: str, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.api_key = (api_key or "").strip()
+
+    def run(self):
+        try:
+            if not self.engine:
+                self.test_finished.emit(False, "Finans motoru hazır değil.")
+                return
+            ok, msg = self.engine.test_gemini_api_key(self.api_key)
+            if not self.isInterruptionRequested():
+                self.test_finished.emit(bool(ok), str(msg or ""))
+        except Exception as e:
+            _LOGGER.error(f"ApiKeyTestWorker error: {e}")
+            if not self.isInterruptionRequested():
+                self.test_finished.emit(False, str(e))
+
+
+class ChangePasswordWorker(QThread):
+    """Updates user password via PBKDF2-HMAC off the GUI thread (Rule 2)."""
+    password_changed = pyqtSignal(bool, str)
+
+    def __init__(self, engine, user_id: int, current_pw: str, new_pw: str, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.user_id = int(user_id or 0)
+        self.current_pw = current_pw
+        self.new_pw = new_pw
+
+    def run(self):
+        try:
+            if not self.engine:
+                self.password_changed.emit(False, "Finans motoru hazır değil.")
+                return
+            ok, msg = self.engine.change_password(self.user_id, self.current_pw, self.new_pw)
+            if not self.isInterruptionRequested():
+                self.password_changed.emit(bool(ok), str(msg or ""))
+        except Exception as e:
+            _LOGGER.error(f"ChangePasswordWorker error: {e}")
+            if not self.isInterruptionRequested():
+                self.password_changed.emit(False, str(e))
+
+
+class BackupRestoreWorker(QThread):
+    """Creates or restores a full per-user .zip backup off the GUI thread (Rule 2)."""
+    operation_finished = pyqtSignal(str, bool, str)  # action ("backup"|"restore"), ok, path_or_msg
+
+    def __init__(self, engine, action: str, username: str, user_id: int, zip_path: str, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.action = action
+        self.username = username
+        self.user_id = int(user_id or 0)
+        self.zip_path = zip_path
+
+    def run(self):
+        try:
+            if not self.engine:
+                self.operation_finished.emit(self.action, False, "Finans motoru hazır değil.")
+                return
+            if self.action == "backup":
+                ok, msg = self.engine.create_user_backup_zip(self.username, self.user_id, self.zip_path)
+            else:
+                ok, msg = self.engine.restore_user_backup_zip(self.username, self.user_id, self.zip_path)
+            if not self.isInterruptionRequested():
+                self.operation_finished.emit(self.action, bool(ok), str(msg or ""))
+        except Exception as e:
+            _LOGGER.error(f"BackupRestoreWorker error ({self.action}): {e}")
+            if not self.isInterruptionRequested():
+                self.operation_finished.emit(self.action, False, str(e))
+
+
+class CacheMaintenanceWorker(QThread):
+    """Reads storage/cache stats or clears caches off the GUI thread (Rule 2)."""
+    stats_ready = pyqtSignal(dict)
+    cache_cleared = pyqtSignal(bool, int, dict)
+
+    def __init__(self, engine, action: str = "stats", username: str = "", parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.action = action
+        self.username = username
+
+    def run(self):
+        try:
+            if not self.engine:
+                return
+            if self.action == "clear":
+                ok, freed = self.engine.clear_app_caches()
+                stats = self.engine.get_storage_and_cache_stats(self.username)
+                if not self.isInterruptionRequested():
+                    self.cache_cleared.emit(bool(ok), int(freed), stats)
+            else:
+                stats = self.engine.get_storage_and_cache_stats(self.username)
+                if not self.isInterruptionRequested():
+                    self.stats_ready.emit(stats)
+        except Exception as e:
+            _LOGGER.error(f"CacheMaintenanceWorker error: {e}")
+
+
+class HistoryRepairWorker(QThread):
+    """Repairs 30-day portfolio history gaps and reloads history rows off the GUI thread (Rule 2)."""
+    repair_finished = pyqtSignal(int, list)
+
+    def __init__(self, engine, user_id: int, portfolio: dict, assets: dict, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.user_id = int(user_id or 0)
+        self.portfolio = dict(portfolio or {})
+        self.assets = dict(assets or {})
+
+    def run(self):
+        try:
+            if not self.engine:
+                self.repair_finished.emit(0, [])
+                return
+            added = self.engine.fill_history_gaps(self.user_id, self.portfolio, self.assets, days=30)
+            rows = self.engine.get_portfolio_history_data(self.user_id)
+            if not self.isInterruptionRequested():
+                self.repair_finished.emit(int(added or 0), list(rows or []))
+        except Exception as e:
+            _LOGGER.error(f"HistoryRepairWorker error: {e}")
+            if not self.isInterruptionRequested():
+                self.repair_finished.emit(0, [])
 
 
 class AuthWorker(QThread):
