@@ -23,7 +23,7 @@ from plotly.subplots import make_subplots
 
 from core.paths import get_logger
 from ui.config import APP_DATA_DIR, USD_DENOMINATED_SYMBOLS, get_user_settings, load_app_data
-from ui.theme import BG_CANVAS, BG_SURFACE, MONO_FONT, get_theme, is_light_mode
+from ui.theme import MONO_FONT, build_pill_qss, get_theme, is_light_mode
 from ui.widgets import FramelessDialogBase
 from ui.workers import ChartDataWorker
 
@@ -125,15 +125,7 @@ class ChartDialog(FramelessDialogBase):
         # ── Header Bar ──
         header = QFrame()
         header.setFixedHeight(54)
-        header.setStyleSheet(
-            f"""
-            QFrame {{
-                background-color: {t['bg_surface']};
-                border: none;
-                border-bottom: 1px solid {t['border_hairline']};
-            }}
-            """
-        )
+        self._header = header
         h_lay = QHBoxLayout(header)
         h_lay.setContentsMargins(16, 0, 12, 0)
         h_lay.setSpacing(10)
@@ -141,16 +133,10 @@ class ChartDialog(FramelessDialogBase):
         badge = QLabel(self.clean_ticker)
         badge.setFixedHeight(28)
         badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet(
-            f"background: rgba(56, 189, 248, 0.14); color: {t['accent_cyan']}; border: 1px solid rgba(56, 189, 248, 0.35); "
-            f"border-radius: 7px; padding: 0 12px; font-family: {MONO_FONT}; font-size: 12.5px; font-weight: 800;"
-        )
+        self._badge = badge
         h_lay.addWidget(badge)
 
         self.lbl_price_summary = QLabel("Veriler yükleniyor...")
-        self.lbl_price_summary.setStyleSheet(
-            f"color: {t['text_primary']}; font-family: {MONO_FONT}; font-size: 12px; font-weight: 600; border: none; background: transparent;"
-        )
         h_lay.addWidget(self.lbl_price_summary)
 
         self.lbl_cost_badge = QLabel("")
@@ -164,18 +150,20 @@ class ChartDialog(FramelessDialogBase):
         self.btn_mode_area = QPushButton("Alan")
         for b, mode in ((self.btn_mode_candle, "candlestick"), (self.btn_mode_area, "area")):
             b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.TabFocus)
             b.setFixedHeight(28)
             b.clicked.connect(lambda _, m=mode: self._switch_mode(m))
             h_lay.addWidget(b)
 
         sep = QLabel("|")
-        sep.setStyleSheet(f"color: {t['border_strong']}; font-size: 15px; border: none; background: transparent;")
+        self._sep = sep
         h_lay.addWidget(sep)
 
         self.period_buttons = {}
         for label_tr, p_code in (("1A", "1mo"), ("3A", "3mo"), ("6A", "6mo"), ("1Y", "1y")):
             btn = QPushButton(label_tr)
             btn.setCursor(Qt.PointingHandCursor)
+            btn.setFocusPolicy(Qt.TabFocus)
             btn.setFixedSize(38, 28)
             btn.clicked.connect(lambda _, pc=p_code: self._switch_period(pc))
             self.period_buttons[p_code] = btn
@@ -184,24 +172,19 @@ class ChartDialog(FramelessDialogBase):
         btn_ext = QPushButton("↗")
         btn_ext.setToolTip("Tarayıcıda Tam Ekran Aç")
         btn_ext.setCursor(Qt.PointingHandCursor)
+        btn_ext.setFocusPolicy(Qt.TabFocus)
         btn_ext.setFixedSize(30, 28)
-        btn_ext.setStyleSheet(
-            f"QPushButton {{ background: {t['ghost_bg']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
-            "border-radius: 6px; font-size: 13px; font-weight: bold; } "
-            f"QPushButton:hover {{ background: rgba(56,189,248,0.20); color: {t['accent_cyan']}; }}"
-        )
         btn_ext.clicked.connect(self._open_in_browser)
+        self._btn_ext = btn_ext
         h_lay.addWidget(btn_ext)
 
         btn_close = QPushButton("✕")
         btn_close.setToolTip("Kapat (Esc)")
         btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setFocusPolicy(Qt.TabFocus)
         btn_close.setFixedSize(30, 28)
-        btn_close.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; }} "
-            "QPushButton:hover { background: #EF4444; color: #FFFFFF; }"
-        )
         btn_close.clicked.connect(self.reject)
+        self._btn_close = btn_close
         h_lay.addWidget(btn_close)
 
         self.body_layout.addWidget(header)
@@ -212,22 +195,74 @@ class ChartDialog(FramelessDialogBase):
         self.web.setStyleSheet(f"background: {t['bg_canvas']}; border: none; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px;")
         self.body_layout.addWidget(self.web, 1)
 
-        self._update_button_styles()
+        self._apply_chrome_styles()
         self._show_loading_html()
         self.center_on_parent()
         self.show()
         self._load_period(self.current_period)
 
+    def _apply_chrome_styles(self):
+        t = get_theme()
+        self.setStyleSheet(f"QDialog {{ background: {t['bg_canvas']}; }}")
+        self.shell.setStyleSheet(
+            f"""
+            QFrame#DialogShell {{
+                background-color: {t['bg_canvas']};
+                border: 1px solid {t['border_strong']};
+                border-radius: 0px;
+            }}
+            """
+        )
+        self._header.setStyleSheet(
+            f"""
+            QFrame {{
+                background-color: {t['bg_surface']};
+                border: none;
+                border-bottom: 1px solid {t['border_hairline']};
+            }}
+            """
+        )
+        self._badge.setStyleSheet(build_pill_qss("cyan"))
+        self.lbl_price_summary.setStyleSheet(
+            f"color: {t['text_primary']}; font-family: {MONO_FONT}; font-size: 12px; font-weight: 600; border: none; background: transparent;"
+        )
+        self._sep.setStyleSheet(f"color: {t['border_strong']}; font-size: 15px; border: none; background: transparent;")
+        self._btn_ext.setStyleSheet(
+            f"QPushButton {{ background: {t['ghost_bg']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
+            "border-radius: 6px; font-size: 13px; font-weight: bold; } "
+            f"QPushButton:hover {{ background: rgba(56,189,248,0.20); color: {t['accent_cyan']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
+        )
+        self._btn_close.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; }} "
+            f"QPushButton:hover {{ background: {t['accent_crimson']}; color: #FFFFFF; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
+        )
+        self.web.page().setBackgroundColor(QColor(t["bg_canvas"]))
+        self.web.setStyleSheet(
+            f"background: {t['bg_canvas']}; border: none; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px;"
+        )
+        self._update_button_styles()
+
+    def apply_theme(self):
+        self._apply_chrome_styles()
+        if self.last_chart_data:
+            self._render_chart(self.last_chart_data)
+        else:
+            self._show_loading_html()
+
     def _update_button_styles(self):
         t = get_theme()
         active_qss = (
             f"QPushButton {{ background: {t['accent_blue']}; color: #FFFFFF; border: 1px solid {t['accent_cyan']}; "
-            "border-radius: 6px; padding: 0 10px; font-size: 11px; font-weight: 700; }"
+            "border-radius: 6px; padding: 0 10px; font-size: 11px; font-weight: 700; } "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
             f"QPushButton {{ background: {t['ghost_bg']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
             "border-radius: 6px; padding: 0 10px; font-size: 11px; font-weight: 600; } "
-            f"QPushButton:hover {{ background: {t['ghost_hover']}; color: {t['text_primary']}; }}"
+            f"QPushButton:hover {{ background: {t['ghost_hover']}; color: {t['text_primary']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         self.btn_mode_candle.setStyleSheet(active_qss if self.chart_mode == "candlestick" else idle_qss)
         self.btn_mode_area.setStyleSheet(active_qss if self.chart_mode == "area" else idle_qss)
@@ -288,29 +323,32 @@ class ChartDialog(FramelessDialogBase):
 
     def _render_chart(self, data: dict):
         try:
+            t = get_theme()
+            light = is_light_mode()
             s = data["summary"]
             last_price = s["last_price"]
             chg = s["period_change_pct"]
-            chg_clr = "#10B981" if chg >= 0 else "#EF4444"
+            chg_clr = t["accent_emerald"] if chg >= 0 else t["accent_crimson"]
             chg_sign = "+" if chg >= 0 else ""
             rsi_val = s["last_rsi"]
 
             self.lbl_price_summary.setText(
                 f"{last_price:,.2f} {self.unit_label}  "
                 f"<span style='color:{chg_clr}; font-weight:700;'>({chg_sign}{chg:.2f}%)</span>  "
-                f"<span style='color:#64748B; font-size:11px;'>|  Zirve: {s['period_high']:,.2f}  •  "
+                f"<span style='color:{t['text_muted']}; font-size:11px;'>|  Zirve: {s['period_high']:,.2f}  •  "
                 f"Dip: {s['period_low']:,.2f}  •  RSI: {rsi_val:.1f}</span>"
             )
 
             if self.user_cost > 0 and not self.is_usd_commodity:
                 cost_pl_pct = ((last_price - self.user_cost) / self.user_cost) * 100.0
-                c_clr = "#10B981" if cost_pl_pct >= 0 else "#EF4444"
+                c_clr = t["accent_emerald"] if cost_pl_pct >= 0 else t["accent_crimson"]
                 c_sign = "+" if cost_pl_pct >= 0 else ""
+                gold_bg = "rgba(217, 119, 6, 0.10)" if light else "rgba(251, 191, 36, 0.11)"
                 self.lbl_cost_badge.setText(
                     f"Maliyet: {self.user_cost:,.2f} TL ({c_sign}{cost_pl_pct:.2f}%)"
                 )
                 self.lbl_cost_badge.setStyleSheet(
-                    f"background: rgba(251, 191, 36, 0.11); color: {c_clr}; border: 1px solid rgba(251, 191, 36, 0.30); "
+                    f"background: {gold_bg}; color: {c_clr}; border: 1px solid {t['accent_gold']}; "
                     f"border-radius: 6px; padding: 0 10px; font-family: {MONO_FONT}; font-size: 11px; font-weight: 700;"
                 )
                 self.lbl_cost_badge.setVisible(True)
@@ -325,14 +363,17 @@ class ChartDialog(FramelessDialogBase):
                     go.Candlestick(
                         x=dates, open=data["open"], high=data["high"], low=data["low"], close=data["close"],
                         name="Fiyat",
-                        increasing_line_color="#10B981", increasing_fillcolor="#10B981",
-                        decreasing_line_color="#EF4444", decreasing_fillcolor="#EF4444",
+                        increasing_line_color=t["accent_emerald"], increasing_fillcolor=t["accent_emerald"],
+                        decreasing_line_color=t["accent_crimson"], decreasing_fillcolor=t["accent_crimson"],
                     ),
                     row=1, col=1,
                 )
             else:
-                line_clr = "#10B981" if chg >= 0 else "#EF4444"
-                fill_clr = "rgba(16, 185, 129, 0.14)" if chg >= 0 else "rgba(239, 68, 68, 0.14)"
+                line_clr = t["accent_emerald"] if chg >= 0 else t["accent_crimson"]
+                if chg >= 0:
+                    fill_clr = "rgba(5, 150, 105, 0.12)" if light else "rgba(16, 185, 129, 0.14)"
+                else:
+                    fill_clr = "rgba(220, 38, 38, 0.12)" if light else "rgba(239, 68, 68, 0.14)"
                 fig.add_trace(
                     go.Scatter(
                         x=dates, y=data["close"], mode="lines", name="Kapanış",
@@ -342,11 +383,11 @@ class ChartDialog(FramelessDialogBase):
                 )
 
             fig.add_trace(
-                go.Scatter(x=dates, y=data["ma20"], mode="lines", name="SMA 20", line=dict(color="#F59E0B", width=1.5)),
+                go.Scatter(x=dates, y=data["ma20"], mode="lines", name="SMA 20", line=dict(color=t["accent_gold"], width=1.5)),
                 row=1, col=1,
             )
             fig.add_trace(
-                go.Scatter(x=dates, y=data["ma50"], mode="lines", name="SMA 50", line=dict(color="#38BDF8", width=1.5, dash="dot")),
+                go.Scatter(x=dates, y=data["ma50"], mode="lines", name="SMA 50", line=dict(color=t["accent_cyan"], width=1.5, dash="dot")),
                 row=1, col=1,
             )
 
@@ -357,20 +398,18 @@ class ChartDialog(FramelessDialogBase):
                         y=[self.user_cost, self.user_cost],
                         mode="lines",
                         name=f"Maliyetiniz ({self.user_cost:,.2f} TL)",
-                        line=dict(color="#FBBF24", width=2, dash="dash"),
+                        line=dict(color=t["accent_gold"], width=2, dash="dash"),
                     ),
                     row=1, col=1,
                 )
 
             fig.add_trace(
-                go.Scatter(x=dates, y=data["rsi"], mode="lines", name="RSI (14)", line=dict(color="#A78BFA", width=1.8)),
+                go.Scatter(x=dates, y=data["rsi"], mode="lines", name="RSI (14)", line=dict(color=t["accent_violet"], width=1.8)),
                 row=2, col=1,
             )
-            fig.add_hline(y=70, line_dash="dot", line_color="rgba(239, 68, 68, 0.45)", row=2, col=1)
-            fig.add_hline(y=30, line_dash="dot", line_color="rgba(16, 185, 129, 0.45)", row=2, col=1)
+            fig.add_hline(y=70, line_dash="dot", line_color="rgba(220, 38, 38, 0.45)" if light else "rgba(239, 68, 68, 0.45)", row=2, col=1)
+            fig.add_hline(y=30, line_dash="dot", line_color="rgba(5, 150, 105, 0.45)" if light else "rgba(16, 185, 129, 0.45)", row=2, col=1)
 
-            t = get_theme()
-            light = is_light_mode()
             grid_rgba = "rgba(15, 23, 42, 0.08)" if light else "rgba(255, 255, 255, 0.05)"
             leg_bg = "rgba(255, 255, 255, 0.88)" if light else "rgba(18, 23, 33, 0.85)"
             leg_bd = "#E2E8F0" if light else "rgba(255,255,255,0.07)"
