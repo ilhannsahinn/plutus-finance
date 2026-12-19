@@ -636,11 +636,12 @@ class CustomTitleBar(QWidget):
         btn_style = (
             f"QPushButton {{ background: transparent; border: none; font-size: 13px; color: {t['text_muted']}; "
             "width: 32px; height: 28px; border-radius: 6px; } "
-            f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }}"
+            f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         self.btn_min.setStyleSheet(btn_style)
         self.btn_max.setStyleSheet(btn_style)
-        self.btn_close.setStyleSheet(btn_style + " QPushButton:hover { background: #EF4444; color: white; }")
+        self.btn_close.setStyleSheet(btn_style + f" QPushButton:hover {{ background: {t['accent_crimson']}; color: #FFFFFF; }}")
 
     def _toggle_max(self):
         if self._window.isMaximized():

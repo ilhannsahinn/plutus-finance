@@ -95,9 +95,14 @@ from ui.theme import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
     apply_combo_view,
+    build_ghost_btn_qss,
+    build_hero_card_qss,
+    build_ledger_card_qss,
     build_main_window_qss,
+    build_primary_btn_qss,
     build_scrollarea_qss,
     build_scrollbar_qss,
+    build_search_trigger_qss,
     get_theme,
     is_light_mode,
     set_active_theme,
@@ -348,12 +353,15 @@ class FinanceApp(QMainWindow):
         self._btn_search = QPushButton()
         self._btn_search.setFixedHeight(36)
         self._btn_search.setCursor(Qt.PointingHandCursor)
-        self._btn_search.setFocusPolicy(Qt.NoFocus)
+        self._btn_search.setFocusPolicy(Qt.TabFocus)
         self._btn_search.clicked.connect(self.open_command_palette)
         s_lay = QHBoxLayout(self._btn_search)
         s_lay.setContentsMargins(10, 0, 8, 0)
         s_lay.setSpacing(6)
-        s_ico = VectorIconButton("search", "", 18, "#64748B", "#64748B", "rgba(0,0,0,0)", parent=self._btn_search)
+        s_ico = VectorIconButton(
+            "search", "", 18, "#64748B", "#64748B", "rgba(0,0,0,0)",
+            parent=self._btn_search, focus_policy=Qt.NoFocus,
+        )
         s_ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._lbl_search_txt = QLabel("Ara...")
         self._lbl_search_txt.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -391,7 +399,7 @@ class FinanceApp(QMainWindow):
         self.btn_live_toggle = QPushButton("● CANLI")
         self.btn_live_toggle.setFixedHeight(20)
         self.btn_live_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_live_toggle.setFocusPolicy(Qt.NoFocus)
+        self.btn_live_toggle.setFocusPolicy(Qt.TabFocus)
         self.btn_live_toggle.setToolTip("Canlı fiyat akışını duraklatmak veya devam ettirmek için tıklayın")
         self.btn_live_toggle.clicked.connect(self._toggle_live_updates)
 
@@ -418,7 +426,7 @@ class FinanceApp(QMainWindow):
         self.btn_refresh = QPushButton("Güncelle")
         self.btn_refresh.setFixedHeight(34)
         self.btn_refresh.setCursor(Qt.PointingHandCursor)
-        self.btn_refresh.setFocusPolicy(Qt.NoFocus)
+        self.btn_refresh.setFocusPolicy(Qt.TabFocus)
         self.btn_refresh.clicked.connect(self.start_update)
 
         self.btn_settings = VectorIconButton(
@@ -504,7 +512,7 @@ class FinanceApp(QMainWindow):
         for c_code, c_label, c_w in (("TRY", "TRY", 44), ("USD", "USD", 44), ("GOLD", "ALTIN", 56)):
             b = QPushButton(c_label)
             b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
+            b.setFocusPolicy(Qt.TabFocus)
             b.setFixedSize(c_w, 26)
             b.clicked.connect(lambda _, cc=c_code: self.set_base_currency(cc))
             self.currency_buttons[c_code] = b
@@ -515,7 +523,7 @@ class FinanceApp(QMainWindow):
         self._btn_ocr_port = QPushButton("Görselden Aktar")
         self._btn_ocr_port.setFixedHeight(34)
         self._btn_ocr_port.setCursor(Qt.PointingHandCursor)
-        self._btn_ocr_port.setFocusPolicy(Qt.NoFocus)
+        self._btn_ocr_port.setFocusPolicy(Qt.TabFocus)
         self._btn_ocr_port.setToolTip("Midas / Banka ekran görüntünüzü yapıştırıp hisseleri otomatik aktarın")
         self._btn_ocr_port.clicked.connect(self.open_screenshot_import)
         top_ctrl.addWidget(self._btn_ocr_port)
@@ -523,7 +531,7 @@ class FinanceApp(QMainWindow):
         self.btn_report_menu = QPushButton("Rapor ▾")
         self.btn_report_menu.setFixedHeight(34)
         self.btn_report_menu.setCursor(Qt.PointingHandCursor)
-        self.btn_report_menu.setFocusPolicy(Qt.NoFocus)
+        self.btn_report_menu.setFocusPolicy(Qt.TabFocus)
         self.btn_report_menu.setToolTip("PDF veya Excel portföy raporu indir")
         self.btn_report_menu.clicked.connect(self._open_report_menu)
         top_ctrl.addWidget(self.btn_report_menu)
@@ -541,14 +549,14 @@ class FinanceApp(QMainWindow):
         bot_ctrl.setSpacing(8)
         bot_ctrl.addStretch()
 
-        btn_add = QPushButton("+  Hisse Ekle")
-        btn_add.setFixedHeight(38)
-        btn_add.setMinimumWidth(134)
-        btn_add.setCursor(Qt.PointingHandCursor)
-        btn_add.setFocusPolicy(Qt.NoFocus)
-        btn_add.setStyleSheet(self._PRIMARY_CTA_QSS)
-        btn_add.clicked.connect(self.add_stock_ui)
-        bot_ctrl.addWidget(btn_add)
+        self._btn_add_stock = QPushButton("+  Hisse Ekle")
+        self._btn_add_stock.setFixedHeight(38)
+        self._btn_add_stock.setMinimumWidth(134)
+        self._btn_add_stock.setCursor(Qt.PointingHandCursor)
+        self._btn_add_stock.setFocusPolicy(Qt.TabFocus)
+        self._btn_add_stock.setStyleSheet(build_primary_btn_qss())
+        self._btn_add_stock.clicked.connect(self.add_stock_ui)
+        bot_ctrl.addWidget(self._btn_add_stock)
 
         act_col.addLayout(top_ctrl)
         act_col.addLayout(bot_ctrl)
@@ -924,16 +932,13 @@ class FinanceApp(QMainWindow):
             f"color: {t['text_primary']}; font-size: 16px; font-weight: 900; letter-spacing: 3.2px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
-        self._btn_search.setStyleSheet(
-            f"QPushButton {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 9px; }} "
-            f"QPushButton:hover {{ background: {t['bg_elevated']}; border-color: {t['accent_cyan']}; }}"
-        )
+        self._btn_search.setStyleSheet(build_search_trigger_qss())
         self._lbl_search_txt.setStyleSheet(
             f"color: {t['text_muted']}; font-size: 12px; font-weight: 500; background: transparent; border: none;"
         )
         self._lbl_search_kbd.setStyleSheet(
             f"color: {t['text_secondary']}; background: {t['ghost_bg']}; border: 1px solid {t['border_strong']}; "
-            f"border-radius: 5px; padding: 1px 6px; font-size: 10px; font-weight: 700; font-family: {MONO_FONT};"
+            f"border-radius: 6px; padding: 1px 6px; font-size: 9.5px; font-weight: 700; font-family: {MONO_FONT};"
         )
         self._rates_card.setStyleSheet(
             f"QFrame {{ background: {t['bg_input'] if light else 'rgba(255, 255, 255, 0.025)'}; "
@@ -949,11 +954,7 @@ class FinanceApp(QMainWindow):
             f"color: {t['text_muted']}; font-size: 9.5px; font-weight: 600; font-family: {SANS_FONT}; background: transparent; border: none;"
         )
 
-        ghost_btn_qss = (
-            f"QPushButton {{ background: {t['ghost_bg']}; color: {t['ghost_fg']}; border: 1px solid {t['border_strong']}; "
-            f"border-radius: 9px; padding: 0 14px; font-size: 12px; font-weight: 600; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ background: {t['ghost_hover']}; border-color: {t['accent_cyan']}; color: {t['text_primary']}; }}"
-        )
+        ghost_btn_qss = build_ghost_btn_qss()
         self.btn_refresh.setStyleSheet(ghost_btn_qss)
         for nb in self._nav_buttons:
             nb.update()
@@ -968,10 +969,7 @@ class FinanceApp(QMainWindow):
             pg.setStyleSheet(f"background: {t['bg_canvas']};")
 
         # Portfolio Hero & Ledger
-        self._hero_card.setStyleSheet(
-            f"QFrame#HeroCard {{ background: {t['bg_surface']}; border: 1px solid {t['border_hairline']}; "
-            f"border-top: 1px solid {t['border_top_glow']}; border-radius: 14px; }}"
-        )
+        self._hero_card.setStyleSheet(build_hero_card_qss(object_name="HeroCard"))
         self._lbl_hero_cap.setStyleSheet(
             f"color: {t['text_secondary']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
@@ -983,11 +981,13 @@ class FinanceApp(QMainWindow):
             f"color: {t['text_secondary']}; font-size: 12.5px; font-weight: 600; font-family: {SANS_FONT}; background: transparent; border: none;"
         )
         self._curr_pill.setStyleSheet(
-            f"QFrame {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 9px; }}"
+            f"QFrame {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 8px; }}"
         )
         self._update_currency_button_styles()
         self._btn_ocr_port.setStyleSheet(ghost_btn_qss)
         self.btn_report_menu.setStyleSheet(ghost_btn_qss)
+        if hasattr(self, "_btn_add_stock"):
+            self._btn_add_stock.setStyleSheet(build_primary_btn_qss())
         self.btn_privacy.update()
 
         self.lbl_pos_count.setStyleSheet(
@@ -996,17 +996,16 @@ class FinanceApp(QMainWindow):
         inp_qss = (
             f"QLineEdit {{ background: {t['bg_surface']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; "
             f"border-radius: 8px; padding: 0 12px; font-size: 12px; font-family: {SANS_FONT}; }} "
-            f"QLineEdit:focus {{ border-color: {t['accent_cyan']}; }}"
+            f"QLineEdit:focus {{ border: 1.5px solid {t['accent_cyan']}; }}"
         )
         self.inp_port_filter.setStyleSheet(inp_qss)
         apply_combo_view(self.combo_port_sort)
         apply_combo_view(self.combo_fav_add)
 
-        ledger_card_qss = f"background: {t['bg_surface']}; border: 1px solid {t['border_hairline']}; border-radius: 14px;"
-        self._ledger_card.setStyleSheet(f"QFrame#LedgerCard {{ {ledger_card_qss} }}")
-        self._div_card.setStyleSheet(f"QFrame#DivLedger {{ {ledger_card_qss} }}")
-        self._fav_card.setStyleSheet(f"QFrame#FavLedger {{ {ledger_card_qss} }}")
-        self._asset_card.setStyleSheet(f"QFrame#AssetLedger {{ {ledger_card_qss} }}")
+        self._ledger_card.setStyleSheet(build_ledger_card_qss(object_name="LedgerCard"))
+        self._div_card.setStyleSheet(build_ledger_card_qss(object_name="DivLedger"))
+        self._fav_card.setStyleSheet(build_ledger_card_qss(object_name="FavLedger"))
+        self._asset_card.setStyleSheet(build_ledger_card_qss(object_name="AssetLedger"))
 
         self._col_hdr.setStyleSheet(
             f"QFrame {{ background: transparent; border: none; border-bottom: 1px solid {t['border_divider']}; }}"
@@ -1067,6 +1066,9 @@ class FinanceApp(QMainWindow):
         self.settings_page.apply_theme()
         if hasattr(self, "chat_widget"):
             self.chat_widget.apply_theme()
+        for row in self._stock_rows.values():
+            if hasattr(row, "apply_theme"):
+                row.apply_theme()
 
         if not initial and self.last_portfolio_data:
             m = self.last_portfolio_data.get("market") or {}
@@ -1250,12 +1252,14 @@ class FinanceApp(QMainWindow):
         active_qss = (
             f"QPushButton {{ background: rgba(14, 165, 233, 0.18); color: {t['accent_cyan']}; "
             f"border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 6px; "
-            f"padding: 0px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
+            f"padding: 0px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
             f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; "
             f"border-radius: 6px; padding: 0px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }}"
+            f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         for code, btn in self.currency_buttons.items():
             btn.setStyleSheet(active_qss if code == self.base_currency else idle_qss)
