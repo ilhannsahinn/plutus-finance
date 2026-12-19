@@ -56,6 +56,7 @@ from ui.theme import (
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    build_pill_qss,
     get_theme,
     is_light_mode,
 )
@@ -670,6 +671,7 @@ class VectorIconButton(QPushButton):
         hover_bg: str = "rgba(255, 255, 255, 0.07)",
         border_color: str = "transparent",
         parent=None,
+        focus_policy=Qt.TabFocus,
     ):
         super().__init__(parent)
         self._icon_name = icon_name
@@ -680,7 +682,7 @@ class VectorIconButton(QPushButton):
         self._hovered = False
         self.setFixedSize(size, size)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(focus_policy)
         if tooltip:
             self.setToolTip(tooltip)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
@@ -710,6 +712,14 @@ class VectorIconButton(QPushButton):
         self.update()
         super().leaveEvent(event)
 
+    def focusInEvent(self, event):
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update()
+        super().focusOutEvent(event)
+
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -719,15 +729,20 @@ class VectorIconButton(QPushButton):
         if self.isChecked():
             p.setBrush(QColor(14, 165, 233, 34 if light else 42))
             p.setPen(QPen(QColor(t["accent_cyan"]), 1.15))
-            p.drawRoundedRect(rect, 7.0, 7.0)
+            p.drawRoundedRect(rect, 6.0, 6.0)
         elif self._hovered:
             p.setBrush(self._hover_bg)
             p.setPen(QPen(QColor(15, 23, 42, 26) if light else QColor(255, 255, 255, 24), 1.0))
-            p.drawRoundedRect(rect, 7.0, 7.0)
+            p.drawRoundedRect(rect, 6.0, 6.0)
         elif self._border_clr.alpha() > 0:
-            p.setBrush(QColor(t["ghost_bg"] if light else "#121721"))
+            p.setBrush(QColor(t["ghost_bg"] if light else t["bg_surface"]))
             p.setPen(QPen(QColor(t["border_strong"]) if light else self._border_clr, 1.0))
-            p.drawRoundedRect(rect, 7.0, 7.0)
+            p.drawRoundedRect(rect, 6.0, 6.0)
+
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(t["accent_cyan"]), 1.5))
+            p.drawRoundedRect(rect, 6.0, 6.0)
 
         icon_rect = QRectF(self.width() * 0.22, self.height() * 0.22, self.width() * 0.56, self.height() * 0.56)
         if self.isChecked():
@@ -735,9 +750,9 @@ class VectorIconButton(QPushButton):
         elif self._hovered:
             clr = self._hover_clr
         else:
-            clr = QColor("#475569") if light else self._idle_clr
+            clr = QColor(t["text_secondary"]) if light else self._idle_clr
         if not self.isEnabled():
-            clr = QColor("#94A3B8" if light else "#334155")
+            clr = QColor(t["text_muted"] if light else "#334155")
         draw_vector_icon(p, self._icon_name, icon_rect, clr, pen_width=1.6)
 
 
@@ -752,7 +767,7 @@ class SidebarNavButton(QPushButton):
         self._hovered = False
         self.setFixedHeight(40)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(Qt.TabFocus)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
 
@@ -771,6 +786,14 @@ class SidebarNavButton(QPushButton):
         self.update()
         super().leaveEvent(event)
 
+    def focusInEvent(self, event):
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update()
+        super().focusOutEvent(event)
+
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -781,14 +804,19 @@ class SidebarNavButton(QPushButton):
         if self._active:
             p.setBrush(QColor(2, 132, 199, 24) if light else QColor(14, 165, 233, 30))
             p.setPen(QPen(QColor(2, 132, 199, 85) if light else QColor(56, 189, 248, 72), 1.0))
-            p.drawRoundedRect(rect, 9.0, 9.0)
+            p.drawRoundedRect(rect, 8.0, 8.0)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(t["accent_cyan"]))
             p.drawRoundedRect(QRectF(2.5, 10.0, 3.0, self.height() - 20.0), 1.5, 1.5)
         elif self._hovered:
             p.setBrush(QColor(15, 23, 42, 12) if light else QColor(255, 255, 255, 12))
             p.setPen(Qt.NoPen)
-            p.drawRoundedRect(rect, 9.0, 9.0)
+            p.drawRoundedRect(rect, 8.0, 8.0)
+
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(t["accent_cyan"]), 1.5))
+            p.drawRoundedRect(rect, 8.0, 8.0)
 
         if self._active:
             icon_clr = QColor(t["accent_cyan"])
@@ -1229,50 +1257,44 @@ class StockLedgerRow(QFrame):
         t = get_theme()
         self.ticker = ticker
         self._show_divider = show_divider
+        self._compact = bool(compact)
         self._hovered = False
+        self._focused = False
         self._analyzing = False
+        self._last_daily_positive = bool(daily_positive)
+        self._last_pl_positive = bool(pl_positive)
         self.setObjectName("StockLedgerRow")
-        self.setFixedHeight(52 if compact else 68)
+        self.setFixedHeight(52 if self._compact else 68)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip(tooltip_text)
 
-        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if show_divider else "border-bottom: none;"
-        self._border_bottom = border_bottom
-        self._idle_qss = (
-            f"QFrame#StockLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        )
-        self._hover_qss = (
-            f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
-        )
-        self._analyzing_qss = (
-            f"QFrame#StockLedgerRow {{ background: rgba(139, 92, 246, 0.09); border: none; "
-            f"border-left: 3px solid {t['accent_violet']}; {border_bottom} }}"
-        )
+        self._rebuild_row_qss(t)
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 5 if compact else 10, 16, 5 if compact else 10)
+        lay.setContentsMargins(18, 5 if self._compact else 10, 16, 5 if self._compact else 10)
         lay.setSpacing(14)
 
         # 1. Circular monogram avatar
-        avatar = MonogramAvatar(clean_ticker, size=32 if compact else 38, parent=self)
+        avatar = MonogramAvatar(clean_ticker, size=32 if self._compact else 38, parent=self)
         lay.addWidget(avatar)
 
         # 2. Ticker + Daily micro-pill + clean subtitle
         info_col = QVBoxLayout()
         info_col.setContentsMargins(0, 0, 0, 0)
-        info_col.setSpacing(1 if compact else 3)
+        info_col.setSpacing(1 if self._compact else 3)
 
         top_line = QHBoxLayout()
         top_line.setContentsMargins(0, 0, 0, 0)
         top_line.setSpacing(8)
 
-        lbl_ticker = QLabel(clean_ticker)
-        lbl_ticker.setStyleSheet(
-            f"color: {t['text_primary']}; font-size: {12.5 if compact else 13.5}px; font-weight: 800; letter-spacing: 0.4px; "
+        self._lbl_ticker = QLabel(clean_ticker)
+        self._lbl_ticker.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {12.5 if self._compact else 13.5}px; font-weight: 800; letter-spacing: 0.4px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
-        top_line.addWidget(lbl_ticker)
+        top_line.addWidget(self._lbl_ticker)
 
         self._daily_positive = None
         self.lbl_daily = QLabel(daily_text or "")
@@ -1281,18 +1303,14 @@ class StockLedgerRow(QFrame):
         top_line.addWidget(self.lbl_daily)
 
         self.lbl_analyzing_badge = QLabel("✦ Analiz ediliyor...")
-        self.lbl_analyzing_badge.setStyleSheet(
-            f"color: {t['accent_violet']}; background: rgba(139, 92, 246, 0.16); "
-            "border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 6px; "
-            f"padding: 1px 8px; font-size: 10px; font-weight: 700; font-family: {SANS_FONT};"
-        )
+        self.lbl_analyzing_badge.setStyleSheet(build_pill_qss("violet"))
         self.lbl_analyzing_badge.setVisible(False)
         top_line.addWidget(self.lbl_analyzing_badge)
         top_line.addStretch()
 
         self.lbl_sub = QLabel(subtitle_text)
         self.lbl_sub.setStyleSheet(
-            f"color: {t['text_secondary']}; font-size: {10.8 if compact else 11.5}px; font-weight: 500; font-family: {SANS_FONT}; "
+            f"color: {t['text_secondary']}; font-size: {10.8 if self._compact else 11.5}px; font-weight: 500; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         info_col.addLayout(top_line)
@@ -1366,24 +1384,65 @@ class StockLedgerRow(QFrame):
         if flash_direction != 0:
             self.trigger_flash(flash_direction)
 
-    def _apply_daily_pill_style(self, daily_positive: bool):
-        flag = bool(daily_positive)
-        if self._daily_positive is flag:
-            return
-        self._daily_positive = flag
-        d_clr = ACCENT_EMERALD if flag else "#EF4444"
-        d_bg = "rgba(16, 185, 129, 0.11)" if flag else "rgba(239, 68, 68, 0.11)"
-        self.lbl_daily.setStyleSheet(
-            f"color: {d_clr}; background: {d_bg}; border-radius: 5px; padding: 1px 6px; "
-            f"font-size: 10px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
+    def _rebuild_row_qss(self, t: dict):
+        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if self._show_divider else "border-bottom: none;"
+        self._border_bottom = border_bottom
+        self._idle_qss = (
+            f"QFrame#StockLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
+        )
+        self._hover_qss = (
+            f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        )
+        self._focus_qss = (
+            f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; "
+            f"border-left: 2px solid {t['accent_cyan']}; {border_bottom} }}"
+        )
+        self._analyzing_qss = (
+            f"QFrame#StockLedgerRow {{ background: rgba(139, 92, 246, 0.09); border: none; "
+            f"border-left: 3px solid {t['accent_violet']}; {border_bottom} }}"
         )
 
-    def _apply_pl_style(self, pl_positive: bool):
+    def apply_theme(self):
+        if sip.isdeleted(self):
+            return
+        t = get_theme()
+        self._rebuild_row_qss(t)
+        self._lbl_ticker.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {12.5 if self._compact else 13.5}px; font-weight: 800; letter-spacing: 0.4px; "
+            f"font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_sub.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: {10.8 if self._compact else 11.5}px; font-weight: 500; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_val.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {13 if self._compact else 14}px; font-weight: 800; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_analyzing_badge.setStyleSheet(build_pill_qss("violet"))
+        self._apply_daily_pill_style(self._last_daily_positive, force=True)
+        self._apply_pl_style(self._last_pl_positive, force=True)
+        self.alloc_bar.apply_theme()
+        for b in (*self._hover_btns, self.btn_more_hint):
+            b.update()
+        self._restore_style()
+
+    def _apply_daily_pill_style(self, daily_positive: bool, force: bool = False):
+        flag = bool(daily_positive)
+        self._last_daily_positive = flag
+        if not force and self._daily_positive is flag:
+            return
+        self._daily_positive = flag
+        self.lbl_daily.setStyleSheet(build_pill_qss("positive" if flag else "negative"))
+
+    def _apply_pl_style(self, pl_positive: bool, force: bool = False):
         flag = bool(pl_positive)
-        if self._pl_positive is flag:
+        self._last_pl_positive = flag
+        if not force and self._pl_positive is flag:
             return
         self._pl_positive = flag
-        pl_clr = ACCENT_EMERALD if flag else "#EF4444"
+        t = get_theme()
+        pl_clr = t["accent_emerald"] if flag else t["accent_crimson"]
         self.lbl_pl.setStyleSheet(
             f"color: {pl_clr}; font-size: 11.5px; font-weight: 700; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
@@ -1393,7 +1452,11 @@ class StockLedgerRow(QFrame):
         """Briefly tints row background emerald (+1) or coral (-1) without tearing down widgets."""
         if direction == 0 or self._analyzing or sip.isdeleted(self):
             return
-        tint = "rgba(16, 185, 129, 0.16)" if direction > 0 else "rgba(239, 68, 68, 0.16)"
+        light = is_light_mode()
+        if direction > 0:
+            tint = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
+        else:
+            tint = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
         self.setStyleSheet(f"QFrame#StockLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
         QTimer.singleShot(360, self._restore_style)
 
@@ -1432,28 +1495,50 @@ class StockLedgerRow(QFrame):
             self.lbl_analyzing_badge.setVisible(self._analyzing)
         self._restore_style()
 
+    def _sync_actions_visibility(self):
+        show_actions = self._hovered or self._focused
+        self.btn_more_hint.setVisible(not show_actions)
+        for b in self._hover_btns:
+            b.setVisible(show_actions)
+
     def _restore_style(self):
         if not sip.isdeleted(self):
             if self._analyzing:
                 self.setStyleSheet(self._analyzing_qss)
+            elif self._focused:
+                self.setStyleSheet(self._focus_qss)
             else:
                 self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
 
     def enterEvent(self, event):
         self._hovered = True
         self._restore_style()
-        self.btn_more_hint.setVisible(False)
-        for b in self._hover_btns:
-            b.setVisible(True)
+        self._sync_actions_visibility()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hovered = False
         self._restore_style()
-        for b in self._hover_btns:
-            b.setVisible(False)
-        self.btn_more_hint.setVisible(True)
+        self._sync_actions_visibility()
         super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self._focused = True
+        self._restore_style()
+        self._sync_actions_visibility()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._focused = False
+        self._restore_style()
+        self._sync_actions_visibility()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.chart_requested.emit(self.ticker)
+            return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
