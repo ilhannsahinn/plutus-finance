@@ -308,3 +308,19 @@ Tasarım sistemi oluşturulurken `ui/` klasöründe tespit edilen mevcut borç/s
   - `StockLedgerRow`, `FavoriteLedgerRow` ve `AssetLedgerRow` üzerinde `_idle_qss` / `_hover_qss` hallerinde `border-left: 2px solid transparent;` rezerve edilir (`_focus_qss` ve `_analyzing_qss` `2px` sol vurgu ile 0px yatay kayma üretir).
   - Portföy tablo başlığı (`_col_hdr`) satırın `2px` sol kenarlığı + aktif `compact/standard` avatar genişliğiyle (`32px`/`38px`) piksel hizalı `_hdr_avatar_pad` kullanır ve başlık kontrastı `t['text_secondary']` seviyesinde tutulur.
   - Canlı değişen etiketler (`PerformanceTab.lbl_win_ratio`) `MONO_FONT` + sabit minimum genişlik (`84px`), metin değiştiren aksiyon butonları (`AIReportDialog.btn_copy`) sabit minimum genişlik (`108px`) kullanır.
+
+---
+
+## 10. Tamamlanan Fazlar ve Korunan Kısıtlar
+
+`706055e..HEAD` aralığındaki tüm UI/UX modernizasyonu tamamlanmış ve `borsapanelyeni` dalında birleştirilmiştir:
+
+- **Faz 1 — Portföy Kabuğu & Merkezi Tokenlar (`pages/portfolio.md`, checkpoint `510d7e8`):** `ui/theme.py` merkezi QSS builder'ları, `LeftSidebar`, `CustomTitleBar`, `PortfolioDonutWidget`, `PortfolioSummaryPanel`, `AllocationBar`, `StockLedgerRow`, canlı akış rozeti (`minWidth=98`, Light-mod kontrast + `:focus`), para birimi pill (`border: 1px solid transparent`).
+- **Faz 2 — Analitik & Grafikler (`pages/analytics.md`, checkpoint `bb7d2be`):** `PerformanceTab` (`btn_mode_val` `minWidth=112`, mod/periyot `border: 1px solid transparent`, Matplotlib tema uyumu) ve `ChartDialog` (`_btn_close` kenarlık rezervasyonu, `apply_theme()`, Plotly tema senkronu).
+- **Faz 3 — İkincil Sayfalar & Ayarlar (`pages/secondary-and-settings.md`, checkpoint `c36ed35`):** Temettü, Favoriler, Haberler, Varlıklar, Piyasalar, `FavoriteLedgerRow`, `AssetLedgerRow`, `ObsidianToggleSwitch`, `SettingsPage` ve `SegmentedControl` (`border: 1px solid transparent`, `btn_test_ai` `minWidth=108`).
+- **Faz 4 — Modallar, Auth, OCR & Overlay'ler (`pages/dialogs-and-overlays.md`, checkpoint `f55b555`):** Temel/özellik dialogları, `ScreenshotImportDialog` (`btn_apply` `minWidth=156`), `LoginDialog` / `_ProfilePillButton` / `_ObsidianCheckBox` Light-mod uyumu, `AIChatWidget` (`btn_bubble` `:focus`), `AIStatusToast`, ölü koyu sabit temizliği ve `ui/theme.py` dışı sıfır statik import AST guard'ı.
+- **Motion, Layout-Shift & Güvenlik Sertleştirme (`974504e..995a2af`, `8367079`):** Sıfır boyut/reflow animasyonu (`_SlideIndicatorPill`), kesilebilir `AIChatWidget` / `LoginDialog._shake` / `AIStatusToast`, satır odak ve canlı flaşta `2px` sol kenarlık rezervasyonu, koyu tema zarar pill `#F87171` (WCAG AA `>= 4.5:1`), `ChartDialog` `html.escape`, haber URL `urlparse` + `Qt.PlainText` (RSS ve AI raporu), canlı tick `lbl_hero_pl` QSS önbelleği.
+
+### Korunan Kısıtlar
+- **Dokunulmayan katmanlar:** `finance_engine.py`, `core/*`, `reporting.py`, `ui/workers.py`, `ui/config.py`, SQLite şeması, `requirements*`/bağımlılıklar, `app_data/` ve `user_data/` (`NON_UI_COUNT=0`, SHA-256 `DATA_MUTATED_COUNT=0`).
+- **Korunan mimari sözleşmeler:** Tüm sınıf adları, `pyqtSignal` imzaları, `Decimal` parasal hesaplamaları, `apply_combo_view()`, `ChartDialog` WebEngine yaşam döngüsü (`WA_TranslucentBackground=False`, `WA_DeleteOnClose=True`, `_request_seq`, geçici HTML temizliği) ve sıfır `QGraphicsDropShadowEffect`/`QGraphicsOpacityEffect` kuralı.
