@@ -89,7 +89,7 @@ class PerformanceTab(QWidget):
         # ── Top 3-Column Bento KPI Strip ──
         kpi_grid = QGridLayout()
         kpi_grid.setContentsMargins(0, 0, 0, 0)
-        kpi_grid.setSpacing(12)
+        kpi_grid.setSpacing(14)
         kpi_grid.setColumnStretch(0, 13)
         kpi_grid.setColumnStretch(1, 10)
         kpi_grid.setColumnStretch(2, 10)
@@ -100,7 +100,7 @@ class PerformanceTab(QWidget):
         self.hero_pl_card.setMinimumHeight(106)
         self._set_hero_border_color(t["accent_emerald"])
         c1 = QVBoxLayout(self.hero_pl_card)
-        c1.setContentsMargins(16, 13, 16, 13)
+        c1.setContentsMargins(18, 14, 18, 14)
         c1.setSpacing(6)
 
         lbl_h1 = QLabel("TOPLAM NET GETİRİ")
@@ -127,8 +127,9 @@ class PerformanceTab(QWidget):
         win_row = QHBoxLayout()
         win_row.setSpacing(10)
         self.lbl_win_ratio = QLabel("Kârda 0/0")
+        self.lbl_win_ratio.setMinimumWidth(84)
         self.lbl_win_ratio.setStyleSheet(
-            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; "
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
         self.win_bar = MiniProgressBar(0.0, fg_color=t["accent_emerald"], height=5, parent=self.hero_pl_card)
@@ -142,7 +143,7 @@ class PerformanceTab(QWidget):
         self.card_daily.setObjectName("PerfBento")
         self.card_daily.setMinimumHeight(106)
         c2 = QVBoxLayout(self.card_daily)
-        c2.setContentsMargins(16, 13, 16, 13)
+        c2.setContentsMargins(18, 14, 18, 14)
         c2.setSpacing(6)
 
         self.lbl_h1 = lbl_h1
@@ -171,7 +172,7 @@ class PerformanceTab(QWidget):
         self.card_movers.setObjectName("PerfBento")
         self.card_movers.setMinimumHeight(106)
         c3 = QVBoxLayout(self.card_movers)
-        c3.setContentsMargins(16, 13, 16, 13)
+        c3.setContentsMargins(18, 14, 18, 14)
         c3.setSpacing(6)
 
         self.lbl_h3 = QLabel("GÜNÜN LİDER / DİP")
@@ -315,7 +316,7 @@ class PerformanceTab(QWidget):
                 f"font-family: {SANS_FONT}; background: transparent; border: none;"
             )
         self.lbl_win_ratio.setStyleSheet(
-            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; "
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 600; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
         self.lbl_peak.setStyleSheet(

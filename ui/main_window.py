@@ -597,12 +597,16 @@ class FinanceApp(QMainWindow):
         ledger_lay.setContentsMargins(0, 0, 0, 0)
         ledger_lay.setSpacing(0)
 
-        # Column Header Row
+        # Column Header Row (pixel-matched with row's 2px left border + avatar width)
         self._col_hdr = QFrame()
         self._col_hdr.setFixedHeight(40)
         ch_lay = QHBoxLayout(self._col_hdr)
-        ch_lay.setContentsMargins(18, 0, 16, 0)
+        ch_lay.setContentsMargins(20, 0, 16, 0)
         ch_lay.setSpacing(14)
+
+        self._hdr_avatar_pad = QWidget()
+        self._hdr_avatar_pad.setFixedWidth(32 if self._row_density == "compact" else 38)
+        self._hdr_avatar_pad.setStyleSheet("background: transparent;")
 
         lbl_h1 = QLabel("HİSSE / POZİSYON")
         lbl_h2 = QLabel("DAĞILIM")
@@ -613,12 +617,8 @@ class FinanceApp(QMainWindow):
         lbl_h4 = QLabel("")
         lbl_h4.setFixedWidth(122)
 
-        hdr_avatar_pad = QWidget()
-        hdr_avatar_pad.setFixedWidth(52)
-        hdr_avatar_pad.setStyleSheet("background: transparent;")
-
+        ch_lay.addWidget(self._hdr_avatar_pad)
         ch_lay.addWidget(lbl_h1, 3)
-        ch_lay.addWidget(hdr_avatar_pad)
         ch_lay.addWidget(lbl_h2)
         ch_lay.addWidget(lbl_h3, 2)
         ch_lay.addWidget(lbl_h4)
@@ -1005,7 +1005,7 @@ class FinanceApp(QMainWindow):
             f"QFrame {{ background: transparent; border: none; border-bottom: 1px solid {t['border_divider']}; }}"
         )
         hdr_qss = (
-            f"color: {t['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; "
+            f"color: {t['text_secondary']}; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
         for hl in self._col_hdr_labels:
@@ -1094,6 +1094,8 @@ class FinanceApp(QMainWindow):
 
     def _on_row_density_changed(self, density: str):
         self._row_density = density if density in ("standard", "compact") else "standard"
+        if hasattr(self, "_hdr_avatar_pad"):
+            self._hdr_avatar_pad.setFixedWidth(32 if self._row_density == "compact" else 38)
         if self.last_portfolio_data:
             s = self.last_portfolio_data.get("summary", {})
             m = self.last_portfolio_data.get("market", {})

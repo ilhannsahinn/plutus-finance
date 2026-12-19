@@ -437,6 +437,7 @@ class AIReportDialog(FramelessDialogBase):
 
         self.btn_copy = QPushButton("Kopyala")
         self.btn_copy.setFixedHeight(36)
+        self.btn_copy.setMinimumWidth(108)
         self.btn_copy.setCursor(Qt.PointingHandCursor)
         self.btn_copy.setFocusPolicy(Qt.TabFocus)
         self.btn_copy.setStyleSheet(ghost_qss)

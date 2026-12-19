@@ -1288,7 +1288,7 @@ class StockLedgerRow(QFrame):
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 5 if self._compact else 10, 16, 5 if self._compact else 10)
+        lay.setContentsMargins(18, 6 if self._compact else 11, 16, 6 if self._compact else 11)
         lay.setSpacing(14)
 
         # 1. Circular monogram avatar
@@ -1403,10 +1403,10 @@ class StockLedgerRow(QFrame):
         border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if self._show_divider else "border-bottom: none;"
         self._border_bottom = border_bottom
         self._idle_qss = (
-            f"QFrame#StockLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
+            f"QFrame#StockLedgerRow {{ background: transparent; border: none; border-left: 2px solid transparent; {border_bottom} }}"
         )
         self._hover_qss = (
-            f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+            f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; border-left: 2px solid transparent; {border_bottom} }}"
         )
         self._focus_qss = (
             f"QFrame#StockLedgerRow {{ background: {t['row_hover']}; border: none; "
@@ -1414,7 +1414,7 @@ class StockLedgerRow(QFrame):
         )
         self._analyzing_qss = (
             f"QFrame#StockLedgerRow {{ background: rgba(139, 92, 246, 0.09); border: none; "
-            f"border-left: 3px solid {t['accent_violet']}; {border_bottom} }}"
+            f"border-left: 2px solid {t['accent_violet']}; {border_bottom} }}"
         )
 
     def apply_theme(self):
@@ -1600,7 +1600,7 @@ class FavoriteLedgerRow(QFrame):
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 5 if self._compact else 10, 16, 5 if self._compact else 10)
+        lay.setContentsMargins(18, 6 if self._compact else 11, 16, 6 if self._compact else 11)
         lay.setSpacing(14)
 
         lay.addWidget(MonogramAvatar(clean_ticker, size=32 if self._compact else 36, parent=self))
@@ -1654,8 +1654,8 @@ class FavoriteLedgerRow(QFrame):
     def _rebuild_row_qss(self, t: dict):
         border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if self._show_divider else "border-bottom: none;"
         self._border_bottom = border_bottom
-        self._idle_qss = f"QFrame#FavoriteLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        self._idle_qss = f"QFrame#FavoriteLedgerRow {{ background: transparent; border: none; border-left: 2px solid transparent; {border_bottom} }}"
+        self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; border-left: 2px solid transparent; {border_bottom} }}"
         self._focus_qss = (
             f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; "
             f"border-left: 2px solid {t['accent_cyan']}; {border_bottom} }}"
@@ -1797,7 +1797,7 @@ class AssetLedgerRow(QFrame):
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 5 if self._compact else 10, 16, 5 if self._compact else 10)
+        lay.setContentsMargins(18, 6 if self._compact else 11, 16, 6 if self._compact else 11)
         lay.setSpacing(14)
 
         abbr, pair = self._ASSET_BADGES.get(name, (name[:2].upper(), ("#FBBF24", "#2B2314")))
@@ -1838,8 +1838,8 @@ class AssetLedgerRow(QFrame):
     def _rebuild_row_qss(self, t: dict):
         border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if self._show_divider else "border-bottom: none;"
         self._border_bottom = border_bottom
-        self._idle_qss = f"QFrame#AssetLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        self._hover_qss = f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        self._idle_qss = f"QFrame#AssetLedgerRow {{ background: transparent; border: none; border-left: 2px solid transparent; {border_bottom} }}"
+        self._hover_qss = f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; border-left: 2px solid transparent; {border_bottom} }}"
         self._focus_qss = (
             f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; "
             f"border-left: 2px solid {t['accent_cyan']}; {border_bottom} }}"

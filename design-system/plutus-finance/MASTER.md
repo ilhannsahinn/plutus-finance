@@ -288,3 +288,23 @@ Tasarım sistemi oluşturulurken `ui/` klasöründe tespit edilen mevcut borç/s
 - [ ] `ChartDialog` üzerinde `WA_TranslucentBackground=False`, `WA_DeleteOnClose=True`, `setBackgroundColor`, `_request_seq` ve kapanışta geçici HTML temizliği korundu.
 - [ ] Tüm parasal hesaplamalar `Decimal` ile yapıldı; ağ/SQLite/AI/OCR/PDF işleri `WorkerManager` + `QThread` işçilerine devredildi.
 - [ ] Dosya yolları `resource_path` (`sys._MEIPASS`) / `APP_DATA_DIR` / `USER_DATA_DIR` ayrımına uygun ve tüm dosya G/Ç'leri `encoding="utf-8"`.
+
+---
+
+## 9. Motion, Interruptibility & Zero-Layout-Shift (PyQt5)
+
+`ui-animation` ilkelerinin PyQt5 masaüstü karşılığı:
+
+- **Yasaklı Boyut / Reflow Animasyonları:** `QPropertyAnimation` asla `b"minimumWidth"`, `b"maximumWidth"`, `b"minimumHeight"` veya `b"maximumHeight"` hedeflemez. Göstergeler sabit kutu içinde `QPainter` ile boyanan bir `pyqtProperty(float)` (ör. `_SlideIndicatorPill.pillWidth`, `ObsidianToggleSwitch.thumbOffset`) kullanır.
+- **Süre & Eğri Tokenları:**
+  - **Mikro etkileşimler** (toggle, slide pill): `150ms`, `QEasingCurve.OutCubic`.
+  - **Drawer / Toast / Modal / Crossfade** (giriş / çıkış): `170ms–240ms`, `QEasingCurve.OutCubic`.
+- **Kesilebilirlik (Interruptibility) Kuralları:**
+  - Durum tıklamada anında değişir (`_drawer_open`, `_state`), animasyon asla tıklamayı kilitlemez veya sıraya almaz.
+  - Yön değişiminde çalışan animasyon `stop()` edilir ve yeni animasyon **mevcut konum/değerden** başlar (`pos()`, `_pill_width`, `_offset`).
+  - `LoginDialog._shake()` kesildiğinde orijinal `_shake_origin` korunur; pencere asla kaymaz.
+  - `finished` callback'leri ve tek seferlik zamanlayıcılar (`AIStatusToast._auto_hide_timer`) eski/stale durumu koruyacak şekilde guard edilir.
+- **Sıfır Layout-Shift (Veri Yoğun Yüzeyler):**
+  - `StockLedgerRow`, `FavoriteLedgerRow` ve `AssetLedgerRow` üzerinde `_idle_qss` / `_hover_qss` hallerinde `border-left: 2px solid transparent;` rezerve edilir (`_focus_qss` ve `_analyzing_qss` `2px` sol vurgu ile 0px yatay kayma üretir).
+  - Portföy tablo başlığı (`_col_hdr`) satırın `2px` sol kenarlığı + aktif `compact/standard` avatar genişliğiyle (`32px`/`38px`) piksel hizalı `_hdr_avatar_pad` kullanır ve başlık kontrastı `t['text_secondary']` seviyesinde tutulur.
+  - Canlı değişen etiketler (`PerformanceTab.lbl_win_ratio`) `MONO_FONT` + sabit minimum genişlik (`84px`), metin değiştiren aksiyon butonları (`AIReportDialog.btn_copy`) sabit minimum genişlik (`108px`) kullanır.
