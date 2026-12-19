@@ -26,6 +26,7 @@ class TestDynamicGeminiModels(unittest.TestCase):
     def setUp(self):
         with ai_service._MODEL_CACHE_LOCK:
             ai_service._MODEL_CACHE.clear()
+            ai_service._MODEL_COOLDOWN.clear()
 
     def test_discovery_keeps_all_models_ranked_newest_first(self):
         sample_resp = MagicMock()
@@ -137,6 +138,94 @@ class TestDynamicGeminiModels(unittest.TestCase):
                 mock_save.assert_called_with({"ai_model_tier": "gemini-3.0-flash"})
             finally:
                 page.deleteLater()
+
+    def test_generate_content_falls_back_past_404_and_429_and_caches_cooldown(self):
+        client = ai_service.GeminiClient()
+        discovered = [
+            "models/gemini-4-argon",
+            "models/gemini-4-carbon",
+            "models/gemini-4-helium",
+        ]
+        r404 = MagicMock(status_code=404, text="not found")
+        r429 = MagicMock(status_code=429, text="quota exceeded")
+        r200_1 = MagicMock(status_code=200)
+        r200_1.json.return_value = {"candidates": [{"content": {"parts": [{"text": "Analiz hazır"}]}}]}
+        r200_2 = MagicMock(status_code=200)
+        r200_2.json.return_value = {"candidates": [{"content": {"parts": [{"text": "İkinci yanıt"}]}}]}
+
+        with (
+            patch.object(client, "_discover_models", return_value=(discovered, None)),
+            patch("core.ai_service.requests.post", side_effect=[r404, r429, r200_1]) as mock_post,
+        ):
+            ok, text = client.generate_content("fake-key-cooldown", {"contents": []}, model_tier="auto")
+
+        self.assertTrue(ok)
+        self.assertEqual(text, "Analiz hazır")
+        self.assertEqual(mock_post.call_count, 3)
+
+        with (
+            patch.object(client, "_discover_models", return_value=(discovered, None)),
+            patch("core.ai_service.requests.post", return_value=r200_2) as mock_post2,
+        ):
+            ok2, text2 = client.generate_content("fake-key-cooldown", {"contents": []}, model_tier="auto")
+
+        self.assertTrue(ok2)
+        self.assertEqual(text2, "İkinci yanıt")
+        self.assertEqual(mock_post2.call_count, 1)
+        called_url = mock_post2.call_args.args[0]
+        self.assertIn("/models/gemini-4-helium:generateContent", called_url)
+
+    def test_generate_content_returns_turkish_429_when_all_models_rate_limited(self):
+        client = ai_service.GeminiClient()
+        discovered = [
+            "models/gemini-4-carbon",
+            "models/gemini-4-neon",
+        ]
+        r429 = MagicMock(status_code=429, text="quota exceeded")
+        with (
+            patch.object(client, "_discover_models", return_value=(discovered, None)),
+            patch("core.ai_service.requests.post", return_value=r429) as mock_post,
+        ):
+            ok, msg = client.generate_content("fake-key-all-429", {"contents": []}, model_tier="auto")
+
+        self.assertFalse(ok)
+        self.assertIn("HTTP 429", msg)
+        self.assertEqual(mock_post.call_count, 2)
+
+    def test_generate_content_short_circuits_on_401_and_403(self):
+        client = ai_service.GeminiClient()
+        discovered = [
+            "models/gemini-4-argon",
+            "models/gemini-2.5-flash",
+        ]
+        for code in (401, 403):
+            resp = MagicMock(status_code=code, text="denied")
+            with (
+                patch.object(client, "_discover_models", return_value=(discovered, None)),
+                patch("core.ai_service.requests.post", return_value=resp) as mock_post,
+            ):
+                ok, _ = client.generate_content(f"fake-key-{code}", {"contents": []}, model_tier="auto")
+            self.assertFalse(ok)
+            self.assertEqual(mock_post.call_count, 1)
+
+    def test_diverse_fallback_chain_includes_flash_lite_and_stable_flash(self):
+        models = [
+            "models/gemini-4-argon",
+            "models/gemini-4-carbon",
+            "models/gemini-4-helium",
+            "models/gemini-4-hydrogen",
+            "models/gemini-4-neon",
+            "models/gemini-4-oxygen",
+            "models/gemini-3.8-flash",
+            "models/gemini-3.5-flash-lite",
+            "models/gemini-3-flash-preview",
+            "models/gemini-2.5-flash",
+        ]
+        chain = ai_service.GeminiClient._order_models_for_tier(models, "auto")
+        self.assertLessEqual(len(chain), 8)
+        self.assertEqual(chain[0], "models/gemini-4-argon")
+        self.assertIn("models/gemini-3.5-flash-lite", chain)
+        self.assertIn("models/gemini-2.5-flash", chain)
 
 
 if __name__ == "__main__":

@@ -17,9 +17,13 @@ from core.paths import get_logger
 
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict = {}  # key_hash -> (expires_at, [model_names])
+_MODEL_COOLDOWN: dict = {}  # (key_hash, model_path) -> expires_at_monotonic
 _MODEL_CACHE_TTL_SEC = 1800  # 30 minutes
+_RATE_LIMIT_COOLDOWN_SEC = 180  # 3 minutes for HTTP 429
+_UNAVAILABLE_COOLDOWN_SEC = 1800  # 30 minutes for HTTP 404
+_TIMEOUT_COOLDOWN_SEC = 60  # 1 minute for request timeouts
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap
-_MAX_FALLBACK_ATTEMPTS = 6
+_MAX_FALLBACK_ATTEMPTS = 8
 _SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,79}$")
 _VERSION_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?", re.IGNORECASE)
 _EXCLUDED_MODEL_SUBSTRINGS = (
@@ -97,6 +101,32 @@ class GeminiClient:
     def _is_valid_key(api_key: str) -> bool:
         k = (api_key or "").strip()
         return bool(k) and k != "YOUR_TOKEN"
+
+    @staticmethod
+    def _mark_model_cooldown(key_hash: str, model_path: str, seconds: int) -> None:
+        now = time.monotonic()
+        with _MODEL_CACHE_LOCK:
+            if len(_MODEL_COOLDOWN) > 512:
+                expired = [k for k, exp in _MODEL_COOLDOWN.items() if exp <= now]
+                for k in expired:
+                    _MODEL_COOLDOWN.pop(k, None)
+            _MODEL_COOLDOWN[(key_hash, model_path)] = now + seconds
+
+    @staticmethod
+    def _is_model_in_cooldown(key_hash: str, model_path: str, now: float) -> bool:
+        with _MODEL_CACHE_LOCK:
+            exp = _MODEL_COOLDOWN.get((key_hash, model_path))
+            if exp is None:
+                return False
+            if exp <= now:
+                _MODEL_COOLDOWN.pop((key_hash, model_path), None)
+                return False
+            return True
+
+    @staticmethod
+    def _clear_model_cooldown(key_hash: str, model_path: str) -> None:
+        with _MODEL_CACHE_LOCK:
+            _MODEL_COOLDOWN.pop((key_hash, model_path), None)
 
     def _discover_models(self, api_key: str, force_refresh: bool = False) -> tuple:
         """
@@ -177,30 +207,66 @@ class GeminiClient:
         return "\n".join(texts).strip() if texts else None
 
     @staticmethod
+    def _select_diverse_candidates(ordered: list, max_attempts: int = _MAX_FALLBACK_ATTEMPTS) -> list:
+        """
+        Keeps top-ranked models in order while reserving diversity slots so several
+        deprecated/zero-quota variants of one family cannot starve flash-lite or stable flash fallbacks.
+        """
+        if len(ordered) <= max_attempts:
+            return list(ordered)
+
+        top_slots = max(1, max_attempts - 3)
+        selected = list(ordered[:top_slots])
+        selected_set = set(selected)
+        remaining = [m for m in ordered[top_slots:] if m not in selected_set]
+
+        def _pick(predicate):
+            for candidate in remaining:
+                if candidate not in selected_set and predicate(candidate.lower()):
+                    selected.append(candidate)
+                    selected_set.add(candidate)
+                    return
+
+        # 1. First remaining non-lite flash model
+        _pick(lambda s: "flash" in s and "lite" not in s)
+        # 2. First remaining lite model (flash-lite / lite)
+        _pick(lambda s: "lite" in s)
+        # 3. First remaining stable 2.5-flash or -latest flash/flash-lite model
+        _pick(lambda s: "2.5-flash" in s or ("latest" in s and "flash" in s))
+
+        for candidate in ordered:
+            if len(selected) >= max_attempts:
+                break
+            if candidate not in selected_set:
+                selected.append(candidate)
+                selected_set.add(candidate)
+        return selected[:max_attempts]
+
+    @staticmethod
     def _order_models_for_tier(models: list, model_tier: str = "auto") -> list:
         """
         Orders live-discovered models for 'auto' (newest-first), legacy 'flash'/'pro',
-        or an explicit validated model ID, returning a bounded fallback chain.
+        or an explicit validated model ID, returning a bounded family-diverse fallback chain.
         """
         base = list(models or _FALLBACK_MODELS)
         raw = str(model_tier or "auto").strip()
         lower = raw.lower()
         if lower in ("", "auto"):
-            return base[:_MAX_FALLBACK_ATTEMPTS]
+            return GeminiClient._select_diverse_candidates(base, _MAX_FALLBACK_ATTEMPTS)
         if lower == "pro":
             pro_first = [m for m in base if "pro" in m.lower()]
             rest = [m for m in base if m not in pro_first]
-            return (pro_first + rest)[:_MAX_FALLBACK_ATTEMPTS]
+            return GeminiClient._select_diverse_candidates(pro_first + rest, _MAX_FALLBACK_ATTEMPTS)
         if lower == "flash":
             flash_first = [m for m in base if "flash" in m.lower()]
             rest = [m for m in base if m not in flash_first]
-            return (flash_first + rest)[:_MAX_FALLBACK_ATTEMPTS]
+            return GeminiClient._select_diverse_candidates(flash_first + rest, _MAX_FALLBACK_ATTEMPTS)
         clean_id = _normalize_model_id(raw)
         if clean_id:
             target = f"models/{clean_id}"
             rest = [m for m in base if m != target]
-            return ([target] + rest)[:_MAX_FALLBACK_ATTEMPTS]
-        return base[:_MAX_FALLBACK_ATTEMPTS]
+            return GeminiClient._select_diverse_candidates([target] + rest, _MAX_FALLBACK_ATTEMPTS)
+        return GeminiClient._select_diverse_candidates(base, _MAX_FALLBACK_ATTEMPTS)
 
     def test_connection(self, api_key: str) -> tuple:
         """
@@ -218,22 +284,36 @@ class GeminiClient:
 
     def generate_content(self, api_key: str, payload: dict, timeout: int = 25, model_tier: str = "auto") -> tuple:
         """
-        Executes generateContent with bounded model fallback, header auth, and short-circuit on 401/403/429.
+        Executes generateContent with bounded family-diverse model fallback and header auth.
+        Short-circuits on 401/403 and falls back past 404/429/timeouts with per-model cooldown.
         Returns (success: bool, text_or_turkish_error: str).
         """
         if not self._is_valid_key(api_key):
             return False, "Plutus AI (Gemini) API anahtarı ayarlanmamış."
 
-        models, auth_err = self._discover_models(api_key.strip())
+        clean_key = api_key.strip()
+        models, auth_err = self._discover_models(clean_key)
         if auth_err:
             return False, auth_err
 
-        candidate_models = self._order_models_for_tier(models, model_tier=model_tier)
+        key_hash = hashlib.sha256(clean_key.encode("utf-8")).hexdigest()
+        now = time.monotonic()
+        fresh = []
+        cooled = []
+        for m in models:
+            if self._is_model_in_cooldown(key_hash, m, now):
+                cooled.append(m)
+            else:
+                fresh.append(m)
+        prioritized = fresh + cooled
+
+        candidate_models = self._order_models_for_tier(prioritized, model_tier=model_tier)
         headers = {
             "Content-Type": "application/json",
-            "x-goog-api-key": api_key.strip(),
+            "x-goog-api-key": clean_key,
         }
         last_error = ""
+        saw_rate_limit = False
         for model_path in candidate_models:
             try:
                 resp = requests.post(
@@ -246,6 +326,7 @@ class GeminiClient:
                     rjson = resp.json()
                     text = self._extract_candidate_text(rjson)
                     if text:
+                        self._clear_model_cooldown(key_hash, model_path)
                         return True, text
                     last_error = f"İçerik filtresi / boş yanıt ({model_path})"
                     continue
@@ -259,15 +340,30 @@ class GeminiClient:
                     continue
                 if resp.status_code == 403:
                     return False, "Gemini API erişim yetkisi reddedildi (HTTP 403)."
+                if resp.status_code == 404:
+                    self._mark_model_cooldown(key_hash, model_path, _UNAVAILABLE_COOLDOWN_SEC)
+                    last_error = f"HTTP 404 ({model_path})"
+                    continue
                 if resp.status_code == 429:
-                    return False, "Gemini API hız limiti (HTTP 429) doldu. Lütfen biraz sonra tekrar deneyin."
+                    saw_rate_limit = True
+                    self._mark_model_cooldown(key_hash, model_path, _RATE_LIMIT_COOLDOWN_SEC)
+                    last_error = f"HTTP 429 ({model_path})"
+                    continue
                 last_error = f"HTTP {resp.status_code} ({model_path})"
             except requests.Timeout:
+                self._mark_model_cooldown(key_hash, model_path, _TIMEOUT_COOLDOWN_SEC)
                 last_error = f"Zaman aşımı ({model_path})"
             except requests.RequestException as ex:
                 self.logger.error(f"Gemini request error ({model_path}): {type(ex).__name__}")
                 last_error = f"Bağlantı hatası ({model_path})"
 
+        if saw_rate_limit:
+            self.logger.error(f"All Gemini models failed (rate limited): {last_error}")
+            return (
+                False,
+                "Gemini API hız limiti (HTTP 429) doldu. Kullanılabilir modellerin kotası tükendi; "
+                "lütfen biraz sonra tekrar deneyin veya Ayarlar'dan farklı bir model seçin.",
+            )
         self.logger.error(f"All Gemini models failed: {last_error}")
         return False, f"Yapay zeka modellerinden yanıt alınamadı ({last_error}). Lütfen internet bağlantınızı ve API anahtarınızı kontrol edin."
 
