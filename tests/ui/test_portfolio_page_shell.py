@@ -96,6 +96,19 @@ class TestPortfolioPageShell(unittest.TestCase):
             self.assertIn("border-radius: 8px", win._btn_search.styleSheet())
             self.assertIn("border-radius: 8px", win._curr_pill.styleSheet())
 
+            # Faz 1 hardening: live badge contrast, focus ring, min-width & currency pill border reservation
+            self.assertGreaterEqual(win.btn_live_toggle.minimumWidth(), 98)
+            win._apply_live_badge_style("live")
+            self.assertIn("#059669", win.btn_live_toggle.styleSheet())
+            self.assertIn(":focus", win.btn_live_toggle.styleSheet())
+            win._apply_live_badge_style("fallback")
+            self.assertIn("#D97706", win.btn_live_toggle.styleSheet())
+            win._apply_live_badge_style("paused")
+            self.assertIn("#475569", win.btn_live_toggle.styleSheet())
+            win.set_base_currency("TRY")
+            self.assertIn("border: 1px solid transparent;", win.currency_buttons["USD"].styleSheet())
+            self.assertIn("border: 1px solid transparent;", win.currency_buttons["GOLD"].styleSheet())
+
             win.apply_theme("dark")
             self.assertIn("#121721", win._hero_card.styleSheet())
         finally:

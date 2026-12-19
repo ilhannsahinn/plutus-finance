@@ -392,6 +392,7 @@ class FinanceApp(QMainWindow):
 
         self.btn_live_toggle = QPushButton("● CANLI")
         self.btn_live_toggle.setFixedHeight(20)
+        self.btn_live_toggle.setMinimumWidth(98)
         self.btn_live_toggle.setCursor(Qt.PointingHandCursor)
         self.btn_live_toggle.setFocusPolicy(Qt.TabFocus)
         self.btn_live_toggle.setToolTip("Canlı fiyat akışını duraklatmak veya devam ettirmek için tıklayın")
@@ -1266,7 +1267,7 @@ class FinanceApp(QMainWindow):
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
-            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; "
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: 1px solid transparent; "
             f"border-radius: 6px; padding: 0px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
             f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }} "
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
@@ -1372,18 +1373,41 @@ class FinanceApp(QMainWindow):
         self._live_state = state
         if not hasattr(self, "btn_live_toggle") or sip.isdeleted(self.btn_live_toggle):
             return
+        t = get_theme()
+        light = is_light_mode()
         specs = {
-            "live": ("● CANLI", "#10B981", "rgba(16, 185, 129, 0.14)", "rgba(16, 185, 129, 0.36)"),
-            "connecting": ("● BAĞLANIYOR", "#38BDF8", "rgba(56, 189, 248, 0.14)", "rgba(56, 189, 248, 0.34)"),
-            "fallback": ("● OTO", "#FBBF24", "rgba(251, 191, 36, 0.14)", "rgba(251, 191, 36, 0.36)"),
-            "paused": ("○ DURAKLAT", "#94A3B8", "rgba(148, 163, 184, 0.10)", "rgba(148, 163, 184, 0.24)"),
+            "live": (
+                "● CANLI",
+                t["accent_emerald"],
+                "rgba(5, 150, 105, 0.12)" if light else "rgba(16, 185, 129, 0.14)",
+                "rgba(5, 150, 105, 0.36)" if light else "rgba(16, 185, 129, 0.36)",
+            ),
+            "connecting": (
+                "● BAĞLANIYOR",
+                t["accent_cyan"],
+                "rgba(2, 132, 199, 0.12)" if light else "rgba(56, 189, 248, 0.14)",
+                "rgba(2, 132, 199, 0.34)" if light else "rgba(56, 189, 248, 0.34)",
+            ),
+            "fallback": (
+                "● OTO",
+                t["accent_gold"],
+                "rgba(217, 119, 6, 0.12)" if light else "rgba(251, 191, 36, 0.14)",
+                "rgba(217, 119, 6, 0.36)" if light else "rgba(251, 191, 36, 0.36)",
+            ),
+            "paused": (
+                "○ DURAKLAT",
+                t["text_secondary"],
+                "rgba(71, 85, 105, 0.10)" if light else "rgba(148, 163, 184, 0.10)",
+                "rgba(71, 85, 105, 0.28)" if light else "rgba(148, 163, 184, 0.24)",
+            ),
         }
         label, fg, bg, bd = specs.get(state, specs["connecting"])
         self.btn_live_toggle.setText(label)
         self.btn_live_toggle.setStyleSheet(
             f"QPushButton {{ color: {fg}; background: {bg}; border: 1px solid {bd}; border-radius: 6px; "
             f"padding: 0 7px; font-size: 9px; font-weight: 800; letter-spacing: 0.6px; font-family: {MONO_FONT}; }} "
-            f"QPushButton:hover {{ border-color: {fg}; }}"
+            f"QPushButton:hover {{ border-color: {fg}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
 
     def _collect_live_symbols(self) -> list:
