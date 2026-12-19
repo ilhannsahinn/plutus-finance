@@ -432,7 +432,7 @@ class ObsidianToggleSwitch(QWidget):
         self._offset = 1.0 if self._checked else 0.0
         self.setFixedSize(40, 22)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(Qt.TabFocus)
 
         self._anim = QPropertyAnimation(self, b"thumbOffset", self)
         self._anim.setDuration(160)
@@ -474,6 +474,21 @@ class ObsidianToggleSwitch(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def focusInEvent(self, event):
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) and self.isEnabled():
+            self.setChecked(not self._checked, emit_signal=True)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and self.isEnabled():
             self.setChecked(not self._checked, emit_signal=True)
@@ -504,6 +519,12 @@ class ObsidianToggleSwitch(QWidget):
         p.setBrush(track_bg)
         p.setPen(QPen(track_bd, 1.1))
         p.drawRoundedRect(rect, r, r)
+
+        if self.hasFocus():
+            t = get_theme()
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(t["accent_cyan"]), 1.5))
+            p.drawRoundedRect(rect, r, r)
 
         thumb_d = h - 6.0
         min_x = 3.0
@@ -1565,65 +1586,53 @@ class FavoriteLedgerRow(QFrame):
         yield_pct: float,
         show_divider: bool = True,
         parent=None,
+        compact: bool = False,
     ):
         super().__init__(parent)
         self.ticker = ticker
+        self._show_divider = show_divider
+        self._compact = bool(compact)
+        self._in_portfolio = bool(in_portfolio)
         self._hovered = False
+        self._focused = False
+        self._last_change_positive = bool(change_positive)
         self.setObjectName("FavoriteLedgerRow")
-        self.setFixedHeight(64)
+        self.setFixedHeight(52 if self._compact else 64)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
 
         t = get_theme()
-        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if show_divider else "border-bottom: none;"
-        self._border_bottom = border_bottom
-        self._idle_qss = f"QFrame#FavoriteLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        self._rebuild_row_qss(t)
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 10, 16, 10)
+        lay.setContentsMargins(18, 5 if self._compact else 10, 16, 5 if self._compact else 10)
         lay.setSpacing(14)
 
-        lay.addWidget(MonogramAvatar(clean_ticker, size=36, parent=self))
+        lay.addWidget(MonogramAvatar(clean_ticker, size=32 if self._compact else 36, parent=self))
 
         info = QVBoxLayout()
-        info.setSpacing(2)
+        info.setSpacing(1 if self._compact else 2)
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(
-            QLabel(
-                clean_ticker,
-                styleSheet=f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;",
-            )
-        )
-        badge_txt = "Portföyde" if in_portfolio else "Takip"
-        badge_clr = t["accent_emerald"] if in_portfolio else t["text_secondary"]
-        badge_bg = "rgba(16, 185, 129, 0.14)" if in_portfolio else "rgba(148, 163, 184, 0.14)"
-        top.addWidget(
-            QLabel(
-                badge_txt,
-                styleSheet=f"color: {badge_clr}; background: {badge_bg}; border-radius: 5px; padding: 1px 7px; font-size: 10px; font-weight: 700; border: none;",
-            )
-        )
+        self._lbl_ticker = QLabel(clean_ticker)
+        top.addWidget(self._lbl_ticker)
+        badge_txt = "Portföyde" if self._in_portfolio else "Takip"
+        self._lbl_badge = QLabel(badge_txt)
+        top.addWidget(self._lbl_badge)
         top.addStretch()
         info.addLayout(top)
-        info.addWidget(
-            QLabel(
-                f"5Y Ort. Temettü Verimi: %{yield_pct:.2f}".replace(".", ","),
-                styleSheet=f"color: {t['text_muted']}; font-size: 11px; font-family: {SANS_FONT}; background: transparent; border: none;",
-            )
-        )
+        self._lbl_yield = QLabel(f"5Y Ort. Temettü Verimi: %{yield_pct:.2f}".replace(".", ","))
+        info.addWidget(self._lbl_yield)
         lay.addLayout(info, 1)
 
         val_col = QVBoxLayout()
-        val_col.setSpacing(2)
+        val_col.setSpacing(1 if self._compact else 2)
         self.lbl_price = QLabel(price_text)
         self.lbl_price.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_price.setStyleSheet(f"color: {t['text_primary']}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;")
         self._change_positive = None
         self.lbl_change = QLabel(change_text)
         self.lbl_change.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._apply_change_style(change_positive)
         val_col.addWidget(self.lbl_price)
         val_col.addWidget(self.lbl_change)
         lay.addLayout(val_col)
@@ -1646,20 +1655,56 @@ class FavoriteLedgerRow(QFrame):
 
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.context_menu_requested.emit(pos, self.ticker, self))
+        self.apply_theme()
 
-    def _apply_change_style(self, change_positive: bool):
+    def _rebuild_row_qss(self, t: dict):
+        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if self._show_divider else "border-bottom: none;"
+        self._border_bottom = border_bottom
+        self._idle_qss = f"QFrame#FavoriteLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
+        self._hover_qss = f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        self._focus_qss = (
+            f"QFrame#FavoriteLedgerRow {{ background: {t['row_hover']}; border: none; "
+            f"border-left: 2px solid {t['accent_cyan']}; {border_bottom} }}"
+        )
+
+    def apply_theme(self):
+        if sip.isdeleted(self):
+            return
+        t = get_theme()
+        self._rebuild_row_qss(t)
+        self._lbl_ticker.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {12.5 if self._compact else 13.5}px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self._lbl_badge.setStyleSheet(build_pill_qss("positive" if self._in_portfolio else "neutral"))
+        self._lbl_yield.setStyleSheet(
+            f"color: {t['text_muted']}; font-size: {10.5 if self._compact else 11}px; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_price.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {13 if self._compact else 14}px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        self._apply_change_style(self._last_change_positive, force=True)
+        for b in (self.btn_chart, self.btn_ai, self.btn_rm):
+            b.update()
+        self._restore_style()
+
+    def _apply_change_style(self, change_positive: bool, force: bool = False):
         flag = bool(change_positive)
-        if self._change_positive is flag:
+        self._last_change_positive = flag
+        if not force and self._change_positive is flag:
             return
         self._change_positive = flag
-        chg_clr = ACCENT_EMERALD if flag else "#EF4444"
+        t = get_theme()
+        chg_clr = t["accent_emerald"] if flag else t["accent_crimson"]
         self.lbl_change.setStyleSheet(
             f"color: {chg_clr}; font-size: 11.5px; font-weight: 700; font-family: {MONO_FONT}; background: transparent; border: none;"
         )
 
     def _restore_style(self):
         if not sip.isdeleted(self):
-            self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
+            if self._focused:
+                self.setStyleSheet(self._focus_qss)
+            else:
+                self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
 
     def update_live_quote(self, price_text: str, change_text: str, change_positive: bool, flash_direction: int = 0):
         if sip.isdeleted(self):
@@ -1668,19 +1713,39 @@ class FavoriteLedgerRow(QFrame):
         self.lbl_change.setText(change_text)
         self._apply_change_style(change_positive)
         if flash_direction != 0:
-            tint = "rgba(16, 185, 129, 0.16)" if flash_direction > 0 else "rgba(239, 68, 68, 0.16)"
+            light = is_light_mode()
+            if flash_direction > 0:
+                tint = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
+            else:
+                tint = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
             self.setStyleSheet(f"QFrame#FavoriteLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
             QTimer.singleShot(360, self._restore_style)
 
     def enterEvent(self, event):
         self._hovered = True
-        self.setStyleSheet(self._hover_qss)
+        self._restore_style()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hovered = False
-        self.setStyleSheet(self._idle_qss)
+        self._restore_style()
         super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self._focused = True
+        self._restore_style()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._focused = False
+        self._restore_style()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.chart_requested.emit(self.ticker)
+            return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -1720,48 +1785,40 @@ class AssetLedgerRow(QFrame):
         mapped_symbol: str = None,
         show_divider: bool = True,
         parent=None,
+        compact: bool = False,
     ):
         super().__init__(parent)
         self.asset_name = name
         self.mapped_symbol = mapped_symbol
+        self._show_divider = show_divider
+        self._compact = bool(compact)
+        self._hovered = False
+        self._focused = False
         self.setObjectName("AssetLedgerRow")
-        self.setFixedHeight(64)
+        self.setFixedHeight(52 if self._compact else 64)
+        self.setFocusPolicy(Qt.TabFocus)
 
         t = get_theme()
-        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if show_divider else "border-bottom: none;"
-        self._border_bottom = border_bottom
-        self._hovered = False
-        self._idle_qss = f"QFrame#AssetLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
-        self._hover_qss = f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        self._rebuild_row_qss(t)
         self.setStyleSheet(self._idle_qss)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 10, 16, 10)
+        lay.setContentsMargins(18, 5 if self._compact else 10, 16, 5 if self._compact else 10)
         lay.setSpacing(14)
 
         abbr, pair = self._ASSET_BADGES.get(name, (name[:2].upper(), ("#FBBF24", "#2B2314")))
-        lay.addWidget(MonogramAvatar(abbr, size=36, accent_pair=pair, parent=self))
+        lay.addWidget(MonogramAvatar(abbr, size=32 if self._compact else 36, accent_pair=pair, parent=self))
 
         info = QVBoxLayout()
-        info.setSpacing(2)
-        info.addWidget(
-            QLabel(
-                name,
-                styleSheet=f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 700; font-family: {SANS_FONT}; background: transparent; border: none;",
-            )
-        )
-        self.lbl_sub = QLabel(
-            subtitle_text,
-            styleSheet=f"color: {t['text_secondary']}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;",
-        )
+        info.setSpacing(1 if self._compact else 2)
+        self._lbl_name = QLabel(name)
+        self.lbl_sub = QLabel(subtitle_text)
+        info.addWidget(self._lbl_name)
         info.addWidget(self.lbl_sub)
         lay.addLayout(info, 1)
 
         self.lbl_val = QLabel(total_text)
         self.lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_val.setStyleSheet(
-            f"color: {t['text_primary']}; font-size: 14px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
-        )
         lay.addWidget(self.lbl_val)
 
         act_slot = QWidget(self)
@@ -1771,18 +1828,53 @@ class AssetLedgerRow(QFrame):
         al.setContentsMargins(8, 0, 0, 0)
         al.setSpacing(2)
         al.addStretch()
+        self._action_btns = []
         if mapped_symbol:
             btn_c = VectorIconButton("chart", "Canlı Grafik", 28, "#64748B", ACCENT_CYAN, "rgba(56,189,248,0.14)", parent=act_slot)
             btn_c.clicked.connect(lambda: self.chart_requested.emit(mapped_symbol))
             al.addWidget(btn_c)
+            self._action_btns.append(btn_c)
         btn_d = VectorIconButton("trash", "Varlığı Sil", 28, "#64748B", "#EF4444", "rgba(239,68,68,0.14)", parent=act_slot)
         btn_d.clicked.connect(lambda: self.delete_requested.emit(name))
         al.addWidget(btn_d)
+        self._action_btns.append(btn_d)
         lay.addWidget(act_slot)
+        self.apply_theme()
+
+    def _rebuild_row_qss(self, t: dict):
+        border_bottom = f"border-bottom: 1px solid {t['border_divider']};" if self._show_divider else "border-bottom: none;"
+        self._border_bottom = border_bottom
+        self._idle_qss = f"QFrame#AssetLedgerRow {{ background: transparent; border: none; {border_bottom} }}"
+        self._hover_qss = f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; {border_bottom} }}"
+        self._focus_qss = (
+            f"QFrame#AssetLedgerRow {{ background: {t['row_hover']}; border: none; "
+            f"border-left: 2px solid {t['accent_cyan']}; {border_bottom} }}"
+        )
+
+    def apply_theme(self):
+        if sip.isdeleted(self):
+            return
+        t = get_theme()
+        self._rebuild_row_qss(t)
+        self._lbl_name.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {12.5 if self._compact else 13.5}px; font-weight: 700; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_sub.setStyleSheet(
+            f"color: {t['text_secondary']}; font-size: {10.8 if self._compact else 11.5}px; font-family: {SANS_FONT}; background: transparent; border: none;"
+        )
+        self.lbl_val.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: {13 if self._compact else 14}px; font-weight: 800; font-family: {MONO_FONT}; background: transparent; border: none;"
+        )
+        for b in self._action_btns:
+            b.update()
+        self._restore_style()
 
     def _restore_style(self):
         if not sip.isdeleted(self):
-            self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
+            if self._focused:
+                self.setStyleSheet(self._focus_qss)
+            else:
+                self.setStyleSheet(self._hover_qss if self._hovered else self._idle_qss)
 
     def update_live_quote(self, subtitle_text: str, total_text: str, flash_direction: int = 0):
         if sip.isdeleted(self):
@@ -1790,19 +1882,39 @@ class AssetLedgerRow(QFrame):
         self.lbl_sub.setText(subtitle_text)
         self.lbl_val.setText(total_text)
         if flash_direction != 0:
-            tint = "rgba(16, 185, 129, 0.16)" if flash_direction > 0 else "rgba(239, 68, 68, 0.16)"
+            light = is_light_mode()
+            if flash_direction > 0:
+                tint = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
+            else:
+                tint = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
             self.setStyleSheet(f"QFrame#AssetLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
             QTimer.singleShot(360, self._restore_style)
 
     def enterEvent(self, event):
         self._hovered = True
-        self.setStyleSheet(self._hover_qss)
+        self._restore_style()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hovered = False
-        self.setStyleSheet(self._idle_qss)
+        self._restore_style()
         super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self._focused = True
+        self._restore_style()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._focused = False
+        self._restore_style()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.mapped_symbol:
+            self.chart_requested.emit(self.mapped_symbol)
+            return
+        super().keyPressEvent(event)
 
 
 class AIStatusToast(QWidget):
