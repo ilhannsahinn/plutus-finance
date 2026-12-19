@@ -79,6 +79,8 @@ class TestSettingsPageAndSegmented(unittest.TestCase):
                 for btn in (page.btn_hero_backup, page.btn_test_ai, *page._small_btns, *page._accent_btns, *page._link_buttons):
                     self.assertNotEqual(btn.focusPolicy(), Qt.NoFocus)
                     self.assertIn(":focus", btn.styleSheet())
+                self.assertGreaterEqual(page.btn_test_ai.minimumWidth(), 108)
+                self.assertIn("border: 1px solid transparent;", page.seg_currency._buttons["USD"].styleSheet())
 
                 for lb in page._link_buttons:
                     self.assertIn("#0284C7", lb.styleSheet())

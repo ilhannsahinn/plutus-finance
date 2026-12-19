@@ -160,7 +160,7 @@ class SegmentedControl(QFrame):
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
-            f"QPushButton {{ background: transparent; color: {t['text_muted']}; border: none; border-radius: 6px; "
+            f"QPushButton {{ background: transparent; color: {t['text_muted']}; border: 1px solid transparent; border-radius: 6px; "
             f"padding: 0 9px; font-size: 10.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
             f"QPushButton:hover {{ color: {t['text_primary']}; background: {t['bg_elevated']}; }} "
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
@@ -576,6 +576,7 @@ class SettingsPage(QWidget):
         self.btn_test_ai.setCursor(Qt.PointingHandCursor)
         self.btn_test_ai.setFocusPolicy(Qt.TabFocus)
         self.btn_test_ai.setFixedHeight(24)
+        self.btn_test_ai.setMinimumWidth(108)
         self.btn_test_ai.clicked.connect(self._test_api_key)
 
         card, lay = self._create_bento_shell(
