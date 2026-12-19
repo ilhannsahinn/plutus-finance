@@ -103,6 +103,7 @@ class TestChartDialog(unittest.TestCase):
             ):
                 self.assertNotEqual(ctrl.focusPolicy(), Qt.NoFocus)
                 self.assertIn(":focus", ctrl.styleSheet())
+            self.assertIn("border: 1px solid transparent;", dlg._btn_close.styleSheet())
 
             # Stale response ignored
             dlg._request_seq = 5

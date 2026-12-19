@@ -234,7 +234,7 @@ class ChartDialog(FramelessDialogBase):
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         self._btn_close.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; }} "
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: 1px solid transparent; border-radius: 6px; font-size: 15px; font-weight: bold; }} "
             f"QPushButton:hover {{ background: {t['accent_crimson']}; color: #FFFFFF; }} "
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )

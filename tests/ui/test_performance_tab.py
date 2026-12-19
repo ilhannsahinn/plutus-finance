@@ -65,6 +65,8 @@ class TestPerformanceTab(unittest.TestCase):
             tab.update_kpis(details, _fmt_curr)
             self.assertIn("#059669", tab.lbl_total_pl.styleSheet())
             self.assertIn("#059669", tab.lbl_daily_pl.styleSheet())
+            self.assertGreaterEqual(tab.btn_mode_val.minimumWidth(), 112)
+            self.assertIn("border: 1px solid transparent;", tab.btn_mode_ret.styleSheet())
 
             history = [
                 {"date": "2026-10-01", "total_value": 34000.0},

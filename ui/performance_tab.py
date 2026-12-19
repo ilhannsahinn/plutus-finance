@@ -215,6 +215,7 @@ class PerformanceTab(QWidget):
         mw_lay.setSpacing(2)
 
         self.btn_mode_val = QPushButton("Değer (TL)")
+        self.btn_mode_val.setMinimumWidth(112)
         self.btn_mode_ret = QPushButton("Getiri (%)")
         for btn, mode in ((self.btn_mode_val, "value"), (self.btn_mode_ret, "return")):
             btn.setCursor(Qt.PointingHandCursor)
@@ -289,7 +290,7 @@ class PerformanceTab(QWidget):
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
-            f"QPushButton {{ background: transparent; color: {t['text_muted']}; border: none; border-radius: 6px; "
+            f"QPushButton {{ background: transparent; color: {t['text_muted']}; border: 1px solid transparent; border-radius: 6px; "
             f"padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
             f"QPushButton:hover {{ color: {t['text_primary']}; background: {t['bg_elevated']}; }} "
             f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
