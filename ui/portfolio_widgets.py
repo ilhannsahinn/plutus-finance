@@ -869,6 +869,9 @@ class AllocationBar(QWidget):
             self._pct = new_pct
             self.update()
 
+    def apply_theme(self):
+        self.update()
+
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -954,13 +957,16 @@ class PortfolioDonutWidget(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        t = get_theme()
+        light = is_light_mode()
         cx, cy = self.width() / 2.0, self.height() / 2.0
         radius = min(self.width(), self.height()) * 0.42
         thickness = max(14.0, radius * 0.28)
         ring_rect = QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
 
         if not self._slices:
-            p.setPen(QPen(QColor(255, 255, 255, 18), thickness))
+            empty_clr = QColor(15, 23, 42, 24) if light else QColor(255, 255, 255, 18)
+            p.setPen(QPen(empty_clr, thickness))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(ring_rect)
         else:
@@ -988,7 +994,7 @@ class PortfolioDonutWidget(QWidget):
         else:
             top_txt = self._center_count
             sub_txt = self._center_sub
-            top_clr = QColor(TEXT_PRIMARY)
+            top_clr = QColor(t["text_primary"])
 
         f_big = QFont("Segoe UI")
         f_big.setPointSizeF(14.5 if len(top_txt) <= 3 else 11.5)
@@ -1001,37 +1007,27 @@ class PortfolioDonutWidget(QWidget):
         f_sub.setPointSizeF(8.5)
         f_sub.setWeight(60)
         p.setFont(f_sub)
-        p.setPen(QColor(TEXT_MUTED))
+        p.setPen(QColor(t["text_muted"]))
         p.drawText(QRectF(cx - 56, cy + 3, 112, 18), Qt.AlignCenter, sub_txt)
 
 
 class PortfolioSummaryPanel(QFrame):
-    """Right-side obsidian summary panel with Donut Chart, aligned legend, and 2x2 KPI summary grid."""
+    """Right-side theme-aware summary panel with Donut Chart, aligned legend, and 2x2 KPI summary grid."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("SummarySidePanel")
         self.setFixedWidth(296)
-        self.setStyleSheet(
-            f"""
-            QFrame#SummarySidePanel {{
-                background: {BG_SURFACE};
-                border: 1px solid rgba(255, 255, 255, 0.08);
-                border-top: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 14px;
-            }}
-            """
-        )
+        self._last_pl_positive = True
+        self._kpi_titles: list = []
+        self._legend_labels: list = []
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(12)
 
-        lbl_title = QLabel("Portföy Dağılımı")
-        lbl_title.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; font-family: {SANS_FONT}; "
-            "background: transparent; border: none;"
-        )
-        lay.addWidget(lbl_title)
+        self._lbl_title = QLabel("Portföy Dağılımı")
+        lay.addWidget(self._lbl_title)
 
         self.donut = PortfolioDonutWidget(self)
         lay.addWidget(self.donut)
@@ -1045,10 +1041,9 @@ class PortfolioSummaryPanel(QFrame):
         self.legend_grid.setVerticalSpacing(6)
         lay.addWidget(self.legend_widget)
 
-        sep = QFrame()
-        sep.setFixedHeight(1)
-        sep.setStyleSheet("background: rgba(255, 255, 255, 0.07); border: none;")
-        lay.addWidget(sep)
+        self._sep = QFrame()
+        self._sep.setFixedHeight(1)
+        lay.addWidget(self._sep)
 
         # 2x2 KPI mini-grid
         kpi_grid = QGridLayout()
@@ -1060,30 +1055,83 @@ class PortfolioSummaryPanel(QFrame):
         self.lbl_pl = self._add_kpi_cell(kpi_grid, 0, 1, "Toplam K/Z")
         self.lbl_div = self._add_kpi_cell(kpi_grid, 1, 0, "Yıllık Temettü")
         self.lbl_assets = self._add_kpi_cell(kpi_grid, 1, 1, "Döviz / Altın")
+        self._kpi_values = [self.lbl_cost, self.lbl_pl, self.lbl_div, self.lbl_assets]
         lay.addLayout(kpi_grid)
         lay.addStretch(1)
+        self.apply_theme()
 
-    @staticmethod
-    def _add_kpi_cell(grid: QGridLayout, row: int, col: int, title: str) -> QLabel:
+    def _add_kpi_cell(self, grid: QGridLayout, row: int, col: int, title: str) -> QLabel:
         box = QWidget()
         box.setStyleSheet("background: transparent;")
         v = QVBoxLayout(box)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(3)
-        t = QLabel(title)
-        t.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 600; font-family: {SANS_FONT}; "
-            "background: transparent; border: none;"
-        )
+        t_lbl = QLabel(title)
         val = QLabel("—")
-        val.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
-            "background: transparent; border: none;"
-        )
-        v.addWidget(t)
+        v.addWidget(t_lbl)
         v.addWidget(val)
         grid.addWidget(box, row, col)
+        self._kpi_titles.append(t_lbl)
         return val
+
+    def apply_theme(self):
+        t = get_theme()
+        self.setStyleSheet(
+            f"""
+            QFrame#SummarySidePanel {{
+                background: {t['bg_surface']};
+                border: 1px solid {t['border_hairline']};
+                border-top: 1px solid {t['border_top_glow']};
+                border-radius: 14px;
+            }}
+            """
+        )
+        self._lbl_title.setStyleSheet(
+            f"color: {t['text_primary']}; font-size: 13.5px; font-weight: 700; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self._sep.setStyleSheet(f"background: {t['border_divider']}; border: none;")
+
+        title_qss = (
+            f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 600; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        for lbl_t in self._kpi_titles:
+            lbl_t.setStyleSheet(title_qss)
+
+        base_val_qss = (
+            f"color: {t['text_primary']}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_cost.setStyleSheet(base_val_qss)
+        self.lbl_assets.setStyleSheet(base_val_qss)
+
+        pl_clr = t["accent_emerald"] if self._last_pl_positive else t["accent_crimson"]
+        self.lbl_pl.setStyleSheet(
+            f"color: {pl_clr}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        self.lbl_div.setStyleSheet(
+            f"color: {t['accent_gold']}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+
+        name_qss = (
+            f"color: {t['text_primary']}; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; "
+            "background: transparent; border: none;"
+        )
+        pct_qss = (
+            f"color: {t['text_muted']}; font-size: 10.5px; font-family: {MONO_FONT}; "
+            "background: transparent; border: none;"
+        )
+        alive_pairs = []
+        for lbl_name, lbl_pct in self._legend_labels:
+            if not sip.isdeleted(lbl_name) and not sip.isdeleted(lbl_pct):
+                lbl_name.setStyleSheet(name_qss)
+                lbl_pct.setStyleSheet(pct_qss)
+                alive_pairs.append((lbl_name, lbl_pct))
+        self._legend_labels = alive_pairs
+        self.donut.update()
 
     def update_summary(
         self,
@@ -1095,6 +1143,8 @@ class PortfolioSummaryPanel(QFrame):
         div_text: str,
         assets_text: str,
     ):
+        t = get_theme()
+        self._last_pl_positive = bool(pl_positive)
         self.donut.set_data(slices, str(stock_count), "Hisse")
 
         while self.legend_grid.count():
@@ -1104,6 +1154,7 @@ class PortfolioSummaryPanel(QFrame):
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
+        self._legend_labels = []
 
         for idx, (ticker, pct, clr) in enumerate(slices[:6]):
             cell = QWidget(self.legend_widget)
@@ -1115,21 +1166,22 @@ class PortfolioSummaryPanel(QFrame):
             dot.setStyleSheet(f"color: {clr}; font-size: 9px; background: transparent; border: none;")
             lbl = QLabel(f"{ticker}")
             lbl.setStyleSheet(
-                f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; "
+                f"color: {t['text_primary']}; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; "
                 "background: transparent; border: none;"
             )
             pct_lbl = QLabel(f"%{pct:.1f}".replace(".", ","))
             pct_lbl.setStyleSheet(
-                f"color: {TEXT_MUTED}; font-size: 10.5px; font-family: {MONO_FONT}; background: transparent; border: none;"
+                f"color: {t['text_muted']}; font-size: 10.5px; font-family: {MONO_FONT}; background: transparent; border: none;"
             )
             h.addWidget(dot)
             h.addWidget(lbl)
             h.addStretch()
             h.addWidget(pct_lbl)
             self.legend_grid.addWidget(cell, idx // 2, idx % 2)
+            self._legend_labels.append((lbl, pct_lbl))
 
         self.lbl_cost.setText(cost_text)
-        pl_clr = ACCENT_EMERALD if pl_positive else "#EF4444"
+        pl_clr = t["accent_emerald"] if self._last_pl_positive else t["accent_crimson"]
         self.lbl_pl.setText(pl_text)
         self.lbl_pl.setStyleSheet(
             f"color: {pl_clr}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
@@ -1137,7 +1189,7 @@ class PortfolioSummaryPanel(QFrame):
         )
         self.lbl_div.setText(div_text)
         self.lbl_div.setStyleSheet(
-            f"color: {ACCENT_GOLD}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
+            f"color: {t['accent_gold']}; font-size: 12.5px; font-weight: 700; font-family: {MONO_FONT}; "
             "background: transparent; border: none;"
         )
         self.lbl_assets.setText(assets_text)
