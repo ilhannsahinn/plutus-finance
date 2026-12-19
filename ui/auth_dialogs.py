@@ -66,16 +66,12 @@ from ui.theme import (
     ACCENT_CYAN,
     ACCENT_EMERALD,
     ACCENT_GOLD,
-    BG_CANVAS,
-    BG_ELEVATED,
-    BG_SURFACE,
-    DANGER_BTN_QSS,
     MONO_FONT,
-    PRIMARY_BTN_QSS,
     SANS_FONT,
-    TEXT_MUTED,
-    TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    build_danger_btn_qss,
+    build_ghost_btn_qss,
+    get_theme,
+    is_light_mode,
 )
 from ui.portfolio_widgets import VectorIconBadge
 from ui.widgets import FramelessDialogBase, PlutusMenu
@@ -87,11 +83,12 @@ class LogoutDialog(FramelessDialogBase):
 
     def __init__(self, parent=None, username: str = ""):
         super().__init__(parent=parent, width=448, height=196, fixed=True)
+        t = get_theme()
         self.shell.setStyleSheet(
-            "QFrame#DialogShell { "
-            "background-color: #121722; "
-            "border: 1px solid rgba(255, 255, 255, 0.11); "
-            "border-top: 2px solid #EF4444; "
+            f"QFrame#DialogShell {{ "
+            f"background-color: {t['bg_surface']}; "
+            f"border: 1px solid {t['border_strong']}; "
+            f"border-top: 2px solid {t['accent_crimson']}; "
             "border-radius: 14px; }"
         )
         self.body_layout.setContentsMargins(0, 0, 0, 0)
@@ -107,7 +104,7 @@ class LogoutDialog(FramelessDialogBase):
         badge = VectorIconBadge(
             "logout",
             size=44,
-            icon_color="#F87171",
+            icon_color=t["accent_crimson"],
             bg_color="rgba(239, 68, 68, 0.14)",
             border_color="rgba(239, 68, 68, 0.34)",
             radius=12,
@@ -122,7 +119,7 @@ class LogoutDialog(FramelessDialogBase):
         hdr_row.setSpacing(8)
         title = QLabel("Oturumu Kapat")
         title.setStyleSheet(
-            f"font-size: 15.5px; font-weight: 800; color: {TEXT_PRIMARY}; font-family: {SANS_FONT}; "
+            f"font-size: 15.5px; font-weight: 800; color: {t['text_primary']}; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         hdr_row.addWidget(title)
@@ -134,7 +131,7 @@ class LogoutDialog(FramelessDialogBase):
             user_pill.setFixedHeight(24)
             user_pill.setAlignment(Qt.AlignCenter)
             user_pill.setStyleSheet(
-                f"background: rgba(56, 189, 248, 0.12); color: {ACCENT_CYAN}; "
+                f"background: rgba(56, 189, 248, 0.12); color: {t['accent_cyan']}; "
                 "border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 6px; "
                 f"padding: 0 9px; font-size: 10.5px; font-weight: 700; font-family: {MONO_FONT};"
             )
@@ -146,7 +143,7 @@ class LogoutDialog(FramelessDialogBase):
         )
         desc.setWordWrap(True)
         desc.setStyleSheet(
-            f"font-size: 12px; color: {TEXT_SECONDARY}; font-family: {SANS_FONT}; line-height: 1.4; "
+            f"font-size: 12px; color: {t['text_secondary']}; font-family: {SANS_FONT}; line-height: 1.4; "
             "background: transparent; border: none;"
         )
         txt_col.addWidget(desc)
@@ -157,7 +154,7 @@ class LogoutDialog(FramelessDialogBase):
         footer = QFrame(self.shell)
         footer.setFixedHeight(58)
         footer.setStyleSheet(
-            "QFrame { background: #0D1119; border: none; border-top: 1px solid rgba(255, 255, 255, 0.07); "
+            f"QFrame {{ background: {t['bg_footer']}; border: none; border-top: 1px solid {t['border_divider']}; "
             "border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }"
         )
         f_lay = QHBoxLayout(footer)
@@ -168,8 +165,8 @@ class LogoutDialog(FramelessDialogBase):
         esc_hint.setFixedHeight(24)
         esc_hint.setAlignment(Qt.AlignCenter)
         esc_hint.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 700; font-family: {MONO_FONT}; "
-            "background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.09); "
+            f"color: {t['text_muted']}; font-size: 10px; font-weight: 700; font-family: {MONO_FONT}; "
+            f"background: {t['bg_elevated']}; border: 1px solid {t['border_hairline']}; "
             "border-radius: 5px; padding: 0 8px;"
         )
         f_lay.addWidget(esc_hint, 0, Qt.AlignVCenter)
@@ -178,25 +175,15 @@ class LogoutDialog(FramelessDialogBase):
         btn_no = QPushButton("Hayır, Kal")
         btn_no.setFixedHeight(34)
         btn_no.setCursor(Qt.PointingHandCursor)
-        btn_no.setFocusPolicy(Qt.NoFocus)
-        btn_no.setStyleSheet(
-            "QPushButton { background: rgba(255, 255, 255, 0.05); color: #CBD5E1; "
-            "border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 8px; padding: 0 16px; "
-            f"font-size: 11.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: #1B2332; color: #FFFFFF; border-color: rgba(255, 255, 255, 0.22); }"
-        )
+        btn_no.setFocusPolicy(Qt.TabFocus)
+        btn_no.setStyleSheet(build_ghost_btn_qss())
         btn_no.clicked.connect(self.reject)
 
         btn_yes = QPushButton("Evet, Çıkış Yap")
         btn_yes.setFixedHeight(34)
         btn_yes.setCursor(Qt.PointingHandCursor)
-        btn_yes.setFocusPolicy(Qt.NoFocus)
-        btn_yes.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #EF4444, stop:1 #DC2626); "
-            "color: #FFFFFF; border: 1px solid rgba(252, 165, 165, 0.35); border-radius: 8px; padding: 0 18px; "
-            f"font-size: 11.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: #F87171; }"
-        )
+        btn_yes.setFocusPolicy(Qt.TabFocus)
+        btn_yes.setStyleSheet(build_danger_btn_qss())
         btn_yes.clicked.connect(self.accept)
 
         f_lay.addWidget(btn_no)
@@ -256,7 +243,7 @@ class _EyeToggleButton(QPushButton):
         self.setCheckable(True)
         self.setFixedSize(36, 36)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(Qt.TabFocus)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
         self._hovered = False
 
@@ -347,7 +334,8 @@ class _ObsidianCheckBox(QCheckBox):
             p.setPen(QPen(border_clr, 1.1))
             p.drawRoundedRect(box, 4.5, 4.5)
 
-        p.setPen(QColor(TEXT_PRIMARY if self._hovered else TEXT_SECONDARY))
+        t = get_theme()
+        p.setPen(QColor(t["text_primary"] if self._hovered else t["text_secondary"]))
         p.setFont(self._label_font)
         text_rect = QRectF(box_size + 9.0, 0, self.width() - box_size - 9.0, self.height())
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self.text())
@@ -368,7 +356,7 @@ class _ProfilePillButton(QPushButton):
         self.setFixedHeight(42)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip(f"'{username}' profilini seç (kaldırmak için sağdaki ✕ simgesine tıklayın)")
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
         self.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -506,11 +494,12 @@ class _RemoveProfileDialog(FramelessDialogBase):
     def __init__(self, username: str, parent=None):
         super().__init__(parent=parent, width=470, height=204, fixed=True)
         self.choice = "cancel"  # "cancel" | "hide" | "delete"
+        t = get_theme()
         self.shell.setStyleSheet(
-            "QFrame#DialogShell { "
-            "background-color: #121722; "
-            "border: 1px solid rgba(255, 255, 255, 0.11); "
-            "border-top: 2px solid #EF4444; "
+            f"QFrame#DialogShell {{ "
+            f"background-color: {t['bg_surface']}; "
+            f"border: 1px solid {t['border_strong']}; "
+            f"border-top: 2px solid {t['accent_crimson']}; "
             "border-radius: 14px; }"
         )
         self.body_layout.setContentsMargins(0, 0, 0, 0)
@@ -526,7 +515,7 @@ class _RemoveProfileDialog(FramelessDialogBase):
             VectorIconBadge(
                 "trash",
                 size=42,
-                icon_color="#F87171",
+                icon_color=t["accent_crimson"],
                 bg_color="rgba(239, 68, 68, 0.14)",
                 border_color="rgba(239, 68, 68, 0.34)",
                 radius=12,
@@ -542,14 +531,14 @@ class _RemoveProfileDialog(FramelessDialogBase):
         hdr_row.setSpacing(8)
         lbl_t = QLabel("Profili Kaldır")
         lbl_t.setStyleSheet(
-            f"font-size: 15px; font-weight: 800; color: {TEXT_PRIMARY}; font-family: {SANS_FONT}; "
+            f"font-size: 15px; font-weight: 800; color: {t['text_primary']}; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         pill_u = QLabel(f"@{username}")
         pill_u.setFixedHeight(22)
         pill_u.setAlignment(Qt.AlignCenter)
         pill_u.setStyleSheet(
-            f"background: rgba(56, 189, 248, 0.12); color: {ACCENT_CYAN}; "
+            f"background: rgba(56, 189, 248, 0.12); color: {t['accent_cyan']}; "
             "border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 6px; "
             f"padding: 0 9px; font-size: 10.5px; font-weight: 700; font-family: {MONO_FONT};"
         )
@@ -563,7 +552,7 @@ class _RemoveProfileDialog(FramelessDialogBase):
         )
         lbl_d.setWordWrap(True)
         lbl_d.setStyleSheet(
-            f"font-size: 12px; color: {TEXT_SECONDARY}; font-family: {SANS_FONT}; line-height: 1.4; "
+            f"font-size: 12px; color: {t['text_secondary']}; font-family: {SANS_FONT}; line-height: 1.4; "
             "background: transparent; border: none;"
         )
         txt_col.addWidget(lbl_d)
@@ -573,7 +562,7 @@ class _RemoveProfileDialog(FramelessDialogBase):
         footer = QFrame(self.shell)
         footer.setFixedHeight(58)
         footer.setStyleSheet(
-            "QFrame { background: #0D1119; border: none; border-top: 1px solid rgba(255, 255, 255, 0.07); "
+            f"QFrame {{ background: {t['bg_footer']}; border: none; border-top: 1px solid {t['border_divider']}; "
             "border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }"
         )
         f_lay = QHBoxLayout(footer)
@@ -583,36 +572,28 @@ class _RemoveProfileDialog(FramelessDialogBase):
         btn_cancel = QPushButton("Vazgeç")
         btn_cancel.setFixedHeight(34)
         btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setFocusPolicy(Qt.NoFocus)
-        btn_cancel.setStyleSheet(
-            "QPushButton { background: transparent; color: #94A3B8; border: 1px solid rgba(255,255,255,0.10); "
-            f"border-radius: 8px; padding: 0 13px; font-size: 11.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: #1A2232; color: #FFFFFF; }"
-        )
+        btn_cancel.setFocusPolicy(Qt.TabFocus)
+        btn_cancel.setStyleSheet(build_ghost_btn_qss())
         btn_cancel.clicked.connect(self.reject)
 
         btn_hide = QPushButton("Listeden Kaldır")
         btn_hide.setFixedHeight(34)
         btn_hide.setCursor(Qt.PointingHandCursor)
-        btn_hide.setFocusPolicy(Qt.NoFocus)
+        btn_hide.setFocusPolicy(Qt.TabFocus)
         btn_hide.setStyleSheet(
-            "QPushButton { background: rgba(56, 189, 248, 0.14); color: #38BDF8; "
+            f"QPushButton {{ background: rgba(56, 189, 248, 0.14); color: {t['accent_cyan']}; "
             "border: 1px solid rgba(56, 189, 248, 0.36); border-radius: 8px; padding: 0 14px; "
             f"font-size: 11.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: rgba(56, 189, 248, 0.24); color: #FFFFFF; }"
+            f"QPushButton:hover {{ background: rgba(56, 189, 248, 0.24); color: {t['text_primary']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         btn_hide.clicked.connect(self._choose_hide)
 
         btn_del = QPushButton("Hesabı Sil")
         btn_del.setFixedHeight(34)
         btn_del.setCursor(Qt.PointingHandCursor)
-        btn_del.setFocusPolicy(Qt.NoFocus)
-        btn_del.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #EF4444, stop:1 #DC2626); "
-            "color: #FFFFFF; border: 1px solid rgba(252, 165, 165, 0.35); border-radius: 8px; padding: 0 14px; "
-            f"font-size: 11.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: #F87171; }"
-        )
+        btn_del.setFocusPolicy(Qt.TabFocus)
+        btn_del.setStyleSheet(build_danger_btn_qss())
         btn_del.clicked.connect(self._choose_delete)
 
         f_lay.addWidget(btn_cancel)
@@ -646,7 +627,15 @@ class _AuthInputRow(QFrame):
         super().__init__(parent)
         self.setObjectName("AuthInputRow")
         self.setFixedHeight(46)
-        self.setStyleSheet(self._IDLE_QSS)
+        t = get_theme()
+        self._idle_qss = (
+            f"QFrame#AuthInputRow {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 10px; }} "
+            f"QFrame#AuthInputRow:hover {{ background: {t['bg_elevated']}; border-color: {t['border_top_glow']}; }}"
+        )
+        self._focus_qss = (
+            f"QFrame#AuthInputRow {{ background: {t['bg_input']}; border: 1.5px solid {t['accent_cyan']}; border-radius: 10px; }}"
+        )
+        self.setStyleSheet(self._idle_qss)
         self._line_edit = line_edit
 
         lay = QHBoxLayout(self)
@@ -654,9 +643,9 @@ class _AuthInputRow(QFrame):
         lay.setSpacing(0)
 
         line_edit.setStyleSheet(
-            f"QLineEdit {{ background: transparent; color: {TEXT_PRIMARY}; border: none; "
+            f"QLineEdit {{ background: transparent; color: {t['text_primary']}; border: none; "
             f"padding: 10px 14px; font-size: 13px; font-weight: 500; font-family: {SANS_FONT}; "
-            "selection-background-color: #0EA5E9; selection-color: #FFFFFF; }"
+            f"selection-background-color: {t['accent_blue']}; selection-color: #FFFFFF; }}"
         )
         line_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         line_edit.installEventFilter(self)
@@ -674,9 +663,9 @@ class _AuthInputRow(QFrame):
     def eventFilter(self, obj, event):
         if obj is self._line_edit:
             if event.type() == QEvent.FocusIn:
-                self.setStyleSheet(self._FOCUS_QSS)
+                self.setStyleSheet(self._focus_qss)
             elif event.type() == QEvent.FocusOut:
-                self.setStyleSheet(self._IDLE_QSS)
+                self.setStyleSheet(self._idle_qss)
         return super().eventFilter(obj, event)
 
 
@@ -800,7 +789,7 @@ class _LoginShowcasePanel(QWidget):
         for idx in range(len(self.SLIDES)):
             btn = QPushButton()
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setFocusPolicy(Qt.TabFocus)
             btn.setFixedHeight(4)
             btn.setFixedWidth(40 if idx == 0 else 18)
             btn.clicked.connect(lambda _, i=idx: self.go_to_slide(i, user_triggered=True))
@@ -1047,13 +1036,14 @@ class LoginDialog(FramelessDialogBase):
         self.setWindowTitle("Plutus — Giriş")
         self.setModal(True)
 
-        # Refined 18px outer obsidian shell
+        # Refined 18px outer shell
+        t = get_theme()
         self.shell.setStyleSheet(
             f"""
             QFrame#DialogShell {{
-                background-color: {BG_SURFACE};
-                border: 1px solid rgba(255, 255, 255, 0.11);
-                border-top: 1px solid rgba(255, 255, 255, 0.20);
+                background-color: {t['bg_surface']};
+                border: 1px solid {t['border_strong']};
+                border-top: 1px solid {t['border_top_glow']};
                 border-radius: 18px;
             }}
             """
@@ -1081,21 +1071,22 @@ class LoginDialog(FramelessDialogBase):
         ctrl_row.setSpacing(4)
         ctrl_row.addStretch()
         ctrl_qss = (
-            "QPushButton { background: transparent; border: none; font-size: 14px; color: #64748B; border-radius: 7px; } "
-            "QPushButton:hover { background: #18202C; color: #F8FAFC; }"
+            f"QPushButton {{ background: transparent; border: none; font-size: 14px; color: {t['text_muted']}; border-radius: 7px; }} "
+            f"QPushButton:hover {{ background: {t['bg_elevated']}; color: {t['text_primary']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         btn_min = QPushButton("−")
         btn_min.setFixedSize(28, 28)
         btn_min.setCursor(Qt.PointingHandCursor)
-        btn_min.setFocusPolicy(Qt.NoFocus)
+        btn_min.setFocusPolicy(Qt.TabFocus)
         btn_min.setStyleSheet(ctrl_qss)
         btn_min.clicked.connect(self.showMinimized)
 
         btn_close = QPushButton("✕")
         btn_close.setFixedSize(28, 28)
         btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setFocusPolicy(Qt.NoFocus)
-        btn_close.setStyleSheet(ctrl_qss + " QPushButton:hover { background: #EF4444; color: white; }")
+        btn_close.setFocusPolicy(Qt.TabFocus)
+        btn_close.setStyleSheet(ctrl_qss + f" QPushButton:hover {{ background: {t['accent_crimson']}; color: white; }}")
         btn_close.clicked.connect(self.reject)
 
         ctrl_row.addWidget(btn_min)
@@ -1106,7 +1097,7 @@ class LoginDialog(FramelessDialogBase):
         # Editorial Form Heading & Inline Mode Switch
         self.lbl_heading = QLabel("Tekrar Hoş Geldiniz")
         self.lbl_heading.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 27px; font-weight: 800; letter-spacing: -0.4px; "
+            f"color: {t['text_primary']}; font-size: 27px; font-weight: 800; letter-spacing: -0.4px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
 
@@ -1115,7 +1106,7 @@ class LoginDialog(FramelessDialogBase):
         self.lbl_switch_hint.setOpenExternalLinks(False)
         self.lbl_switch_hint.setCursor(Qt.PointingHandCursor)
         self.lbl_switch_hint.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 12.5px; font-family: {SANS_FONT}; background: transparent; border: none;"
+            f"color: {t['text_secondary']}; font-size: 12.5px; font-family: {SANS_FONT}; background: transparent; border: none;"
         )
         self.lbl_switch_hint.linkActivated.connect(self._on_mode_link)
 
@@ -1166,17 +1157,18 @@ class LoginDialog(FramelessDialogBase):
                 self.inp_user.setFocus()
 
     def _make_divider(self, label_text: str) -> QHBoxLayout:
+        t = get_theme()
         row = QHBoxLayout()
         row.setSpacing(12)
         for side in range(2):
             line = QFrame()
             line.setFixedHeight(1)
-            line.setStyleSheet("background: rgba(255, 255, 255, 0.08); border: none;")
+            line.setStyleSheet(f"background: {t['border_hairline']}; border: none;")
             if side == 0:
                 row.addWidget(line, 1)
                 lbl = QLabel(label_text)
                 lbl.setStyleSheet(
-                    f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; "
+                    f"color: {t['text_muted']}; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; "
                     "background: transparent; border: none;"
                 )
                 row.addWidget(lbl)
@@ -1250,7 +1242,7 @@ class LoginDialog(FramelessDialogBase):
         lbl_loading.setAlignment(Qt.AlignCenter)
         lbl_loading.setFixedHeight(42)
         lbl_loading.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 11.5px; background: transparent; border: none;"
+            f"color: {get_theme()['text_muted']}; font-size: 11.5px; background: transparent; border: none;"
         )
         self.profiles_row.addWidget(lbl_loading)
 
@@ -1293,7 +1285,7 @@ class LoginDialog(FramelessDialogBase):
         self.lbl_strength.setFixedWidth(56)
         self.lbl_strength.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.lbl_strength.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-weight: 700; background: transparent; border: none;"
+            f"color: {get_theme()['text_muted']}; font-size: 10.5px; font-weight: 700; background: transparent; border: none;"
         )
         str_lay.addWidget(self.lbl_strength)
         self.strength_wrap.setVisible(False)
@@ -1863,7 +1855,7 @@ class PremiumSplashScreen(QWidget):
         sub_font.setWeight(65)
         sub_font.setLetterSpacing(QFont.AbsoluteSpacing, 2.8)
         p.setFont(sub_font)
-        p.setPen(QColor(TEXT_SECONDARY))
+        p.setPen(QColor(get_theme()["text_secondary"]))
         p.drawText(QRectF(0, 213.0 + text_dy, w, 20.0), Qt.AlignCenter, "FİNANSAL PORTFÖY TERMİNALİ")
         p.restore()
 
@@ -1895,7 +1887,7 @@ class PremiumSplashScreen(QWidget):
         st_font.setStyleHint(QFont.Monospace)
         st_font.setPointSizeF(8.0)
         p.setFont(st_font)
-        p.setPen(QColor(TEXT_MUTED))
+        p.setPen(QColor(get_theme()["text_muted"]))
         p.drawText(QRectF(0, 266.0, w, 20.0), Qt.AlignCenter, status_txt)
 
         # ── 6. Crisp Outer Hairline Border ──
