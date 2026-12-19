@@ -28,7 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from ui.config import get_gemini_api_key
-from ui.theme import BG_CANVAS, BG_ELEVATED, BG_SURFACE, SCROLLBAR_QSS, build_scrollbar_qss, get_theme, is_light_mode
+from ui.theme import build_scrollbar_qss, get_theme, is_light_mode
 from ui.widgets import ChatLineEdit
 from ui.workers import AIChatWorker, WorkerManager
 
@@ -75,16 +75,6 @@ class AIChatWidget(QWidget):
         # 2. Floating Drawer Frame
         self.chat_frame = QFrame(parent_widget)
         self.chat_frame.setFixedSize(370, 520)
-        self.chat_frame.setStyleSheet(
-            f"""
-            QFrame {{
-                background: {BG_SURFACE};
-                border-radius: 14px;
-                border: 1px solid rgba(255, 255, 255, 0.12);
-                border-top: 1px solid rgba(255, 255, 255, 0.20);
-            }}
-            """
-        )
         self.chat_frame.hide()
 
         chat_lay = QVBoxLayout(self.chat_frame)
@@ -102,11 +92,9 @@ class AIChatWidget(QWidget):
         btn_close = QPushButton("✕")
         btn_close.setFixedSize(30, 30)
         btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setStyleSheet(
-            "QPushButton { background: transparent; color: #94A3B8; border: none; font-size: 15px; border-radius: 15px; } "
-            "QPushButton:hover { color: #FFFFFF; background: #EF4444; }"
-        )
+        btn_close.setFocusPolicy(Qt.TabFocus)
         btn_close.clicked.connect(self.toggle_drawer)
+        self._btn_close = btn_close
 
         ch_lay.addWidget(self.lbl_ai)
         ch_lay.addStretch()
@@ -133,11 +121,9 @@ class AIChatWidget(QWidget):
         btn_rm_img = QPushButton("✕")
         btn_rm_img.setFixedSize(24, 24)
         btn_rm_img.setCursor(Qt.PointingHandCursor)
-        btn_rm_img.setStyleSheet(
-            "QPushButton { background: #334155; color: #EF4444; border-radius: 12px; font-weight: bold; border: none; } "
-            "QPushButton:hover { background: #EF4444; color: white; }"
-        )
+        btn_rm_img.setFocusPolicy(Qt.TabFocus)
         btn_rm_img.clicked.connect(self._clear_image)
+        self._btn_rm_img = btn_rm_img
         prv_lay.addWidget(self.lbl_img_thumb)
         prv_lay.addStretch()
         prv_lay.addWidget(btn_rm_img)
@@ -182,6 +168,7 @@ class AIChatWidget(QWidget):
         )
         self.apply_theme()
         self._parent.installEventFilter(self)
+        self.chat_frame.installEventFilter(self)
         self.reposition()
 
     def apply_theme(self):
@@ -252,13 +239,26 @@ class AIChatWidget(QWidget):
         self.inp_chat.setStyleSheet(
             f"QLineEdit {{ background: {t['bg_surface']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; "
             "border-radius: 18px; padding: 7px 14px; font-size: 13px; } "
-            f"QLineEdit:focus {{ border: 1px solid {t['accent_cyan']}; }}"
+            f"QLineEdit:focus {{ border: 1.5px solid {t['accent_cyan']}; }}"
+        )
+        self._btn_close.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; font-size: 15px; border-radius: 15px; }} "
+            f"QPushButton:hover {{ color: #FFFFFF; background: {t['accent_crimson']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
+        )
+        self._btn_rm_img.setStyleSheet(
+            f"QPushButton {{ background: {t['bg_elevated']}; color: {t['accent_crimson']}; border-radius: 12px; font-weight: bold; border: none; }} "
+            f"QPushButton:hover {{ background: {t['accent_crimson']}; color: #FFFFFF; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         self._render_messages()
 
     def eventFilter(self, obj, event):
         if obj is self._parent and event.type() in (QEvent.Resize, QEvent.Show):
             self.reposition()
+        elif event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape and self.chat_frame.isVisible():
+            self.toggle_drawer()
+            return True
         return super().eventFilter(obj, event)
 
     def reposition(self):
@@ -289,8 +289,8 @@ class AIChatWidget(QWidget):
         end_pos = QPoint(max(8, pw - fw - margin_x), max(48, ph - fh - bh - margin_y - 12))
         start_pos = QPoint(end_pos.x(), end_pos.y() + 26)
 
-        if self._drawer_anim:
-            self._drawer_anim.stop()
+        if self._drawer_anim and self._drawer_anim.state() == QPropertyAnimation.Running:
+            return
 
         if not self.chat_frame.isVisible():
             self.chat_frame.move(start_pos)

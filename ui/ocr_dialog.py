@@ -33,18 +33,13 @@ from PyQt5.QtWidgets import (
 from ui.config import APP_DATA_DIR, get_gemini_api_key, load_app_data, save_app_data, save_gemini_api_key
 from ui.portfolio_widgets import VectorIconBadge
 from ui.theme import (
-    ACCENT_CYAN,
-    ACCENT_EMERALD,
-    ACCENT_GOLD,
-    BG_CANVAS,
-    BG_ELEVATED,
-    GHOST_BTN_QSS,
     MONO_FONT,
     SANS_FONT,
-    SCROLLBAR_QSS,
-    TEXT_MUTED,
-    TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    build_emerald_btn_qss,
+    build_ghost_btn_qss,
+    build_scrollbar_qss,
+    get_theme,
+    is_light_mode,
 )
 from ui.widgets import FramelessDialogBase
 from ui.workers import PortfolioOCRWorker
@@ -80,11 +75,12 @@ class ScreenshotDropZone(QFrame):
         self.lbl_preview.setVisible(False)
         self.lbl_preview.setStyleSheet("background: transparent; border: none;")
 
+        t = get_theme()
         self.lbl_title = QLabel("Sürükleyin veya Ctrl+V ile Yapıştırın")
         self.lbl_title.setAlignment(Qt.AlignCenter)
         self.lbl_title.setWordWrap(True)
         self.lbl_title.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 13px; font-weight: 800; font-family: {SANS_FONT}; "
+            f"color: {t['text_primary']}; font-size: 13px; font-weight: 800; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
 
@@ -92,7 +88,7 @@ class ScreenshotDropZone(QFrame):
         self.lbl_sub.setAlignment(Qt.AlignCenter)
         self.lbl_sub.setWordWrap(True)
         self.lbl_sub.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 10.5px; font-family: {SANS_FONT}; "
+            f"color: {t['text_muted']}; font-size: 10.5px; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
 
@@ -214,9 +210,10 @@ class ScreenshotImportDialog(FramelessDialogBase):
         t_box.setSpacing(2)
         t_row = QHBoxLayout()
         t_row.setSpacing(9)
+        t = get_theme()
         lbl_t = QLabel("AI Portföy Aktarım Stüdyosu")
         lbl_t.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 16.5px; font-weight: 800; font-family: {SANS_FONT}; "
+            f"color: {t['text_primary']}; font-size: 16.5px; font-weight: 800; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         pill_ai = QLabel("Gemini Vision")
@@ -230,7 +227,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
         t_row.addStretch()
 
         lbl_sub = QLabel("Portföy veya alım dekontu ekran görüntüsünü yapıştırın; hisseler, lotlar ve maliyetler otomatik çıkarılsın.")
-        lbl_sub.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; font-family: {SANS_FONT}; background: transparent; border: none;")
+        lbl_sub.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-family: {SANS_FONT}; background: transparent; border: none;")
         t_box.addLayout(t_row)
         t_box.addWidget(lbl_sub)
         hdr.addLayout(t_box, 1)
@@ -239,17 +236,18 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.lbl_step.setFixedHeight(26)
         self.lbl_step.setAlignment(Qt.AlignCenter)
         self.lbl_step.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 700; font-family: {MONO_FONT}; "
-            "background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); "
-            "border-radius: 7px; padding: 0 11px;"
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 700; font-family: {MONO_FONT}; "
+            f"background: {t['ghost_bg']}; border: 1px solid {t['border_strong']}; "
+            "border-radius: 6px; padding: 0 11px;"
         )
         btn_close = QPushButton("✕")
         btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setFocusPolicy(Qt.NoFocus)
+        btn_close.setFocusPolicy(Qt.TabFocus)
         btn_close.setFixedSize(32, 32)
         btn_close.setStyleSheet(
-            "QPushButton { background: transparent; color: #64748B; font-size: 14px; font-weight: bold; border: none; border-radius: 7px; } "
-            "QPushButton:hover { background: #EF4444; color: white; }"
+            f"QPushButton {{ background: transparent; color: {t['text_muted']}; font-size: 14px; font-weight: bold; border: none; border-radius: 6px; }} "
+            f"QPushButton:hover {{ background: {t['accent_crimson']}; color: #FFFFFF; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         btn_close.clicked.connect(self.reject)
         hdr.addWidget(self.lbl_step, 0, Qt.AlignVCenter)
@@ -283,11 +281,11 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.inp_inline_key.setEchoMode(QLineEdit.Password)
         self.inp_inline_key.setFixedWidth(220)
         self.inp_inline_key.setStyleSheet(
-            f"QLineEdit {{ background: {BG_CANVAS}; color: #F8FAFC; border: 1px solid rgba(255,255,255,0.12); border-radius: 7px; padding: 5px 9px; font-size: 11px; }}"
+            f"QLineEdit {{ background: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; border-radius: 6px; padding: 5px 9px; font-size: 11px; }}"
         )
         btn_save_key = QPushButton("Kaydet")
         btn_save_key.setCursor(Qt.PointingHandCursor)
-        btn_save_key.setFocusPolicy(Qt.NoFocus)
+        btn_save_key.setFocusPolicy(Qt.TabFocus)
         btn_save_key.setStyleSheet(
             "QPushButton { background: #F59E0B; color: #0B0E14; border: none; border-radius: 7px; padding: 6px 14px; font-size: 11px; font-weight: 800; } "
             "QPushButton:hover { background: #FBBF24; }"
@@ -313,23 +311,18 @@ class ScreenshotImportDialog(FramelessDialogBase):
 
         src_btns = QHBoxLayout()
         src_btns.setSpacing(8)
-        sec_qss = (
-            "QPushButton { background: rgba(255,255,255,0.04); color: #CBD5E1; "
-            "border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 0 12px; "
-            f"font-size: 11.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: #1A2334; border-color: rgba(56,189,248,0.45); color: #FFFFFF; }"
-        )
+        sec_qss = build_ghost_btn_qss()
         self.btn_paste = QPushButton("Panodan Yapıştır (Ctrl+V)")
         self.btn_paste.setFixedHeight(34)
         self.btn_paste.setCursor(Qt.PointingHandCursor)
-        self.btn_paste.setFocusPolicy(Qt.NoFocus)
+        self.btn_paste.setFocusPolicy(Qt.TabFocus)
         self.btn_paste.setStyleSheet(sec_qss)
         self.btn_paste.clicked.connect(self._paste_from_clipboard)
 
         self.btn_browse = QPushButton("Dosya Seç")
         self.btn_browse.setFixedHeight(34)
         self.btn_browse.setCursor(Qt.PointingHandCursor)
-        self.btn_browse.setFocusPolicy(Qt.NoFocus)
+        self.btn_browse.setFocusPolicy(Qt.TabFocus)
         self.btn_browse.setStyleSheet(sec_qss)
         self.btn_browse.clicked.connect(self._browse_file)
 
@@ -347,7 +340,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
 
         lbl_m = QLabel("AKTARIM MODU")
         lbl_m.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 9.5px; font-weight: 800; letter-spacing: 1.1px; "
+            f"color: {t['text_muted']}; font-size: 9.5px; font-weight: 800; letter-spacing: 1.1px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
         mc_lay.addWidget(lbl_m)
@@ -356,7 +349,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.btn_mode_merge = QPushButton("○  Yeni Alım (Ağırlıklı Ortalama Hesapla)")
         for b, m in ((self.btn_mode_replace, "replace"), (self.btn_mode_merge, "merge")):
             b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
+            b.setFocusPolicy(Qt.TabFocus)
             b.setFixedHeight(34)
             b.clicked.connect(lambda _, mode=m: self._set_import_mode(mode))
             mc_lay.addWidget(b)
@@ -365,7 +358,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.btn_analyze = QPushButton("✦  Görseli AI ile Tara")
         self.btn_analyze.setFixedHeight(40)
         self.btn_analyze.setCursor(Qt.PointingHandCursor)
-        self.btn_analyze.setFocusPolicy(Qt.NoFocus)
+        self.btn_analyze.setFocusPolicy(Qt.TabFocus)
         self.btn_analyze.setEnabled(False)
         self.btn_analyze.setStyleSheet(
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #7C3AED); "
@@ -395,7 +388,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
         rc_hdr.setSpacing(8)
         lbl_det = QLabel("TESPİT EDİLEN KAYITLAR")
         lbl_det.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 10px; font-weight: 800; letter-spacing: 1.1px; "
+            f"color: {t['text_secondary']}; font-size: 10px; font-weight: 800; letter-spacing: 1.1px; "
             f"font-family: {SANS_FONT}; background: transparent; border: none;"
         )
         self.lbl_ready_pill = QLabel("0 Hazır")
@@ -407,12 +400,13 @@ class ScreenshotImportDialog(FramelessDialogBase):
         )
         btn_add_row = QPushButton("+ Satır Ekle")
         btn_add_row.setCursor(Qt.PointingHandCursor)
-        btn_add_row.setFocusPolicy(Qt.NoFocus)
+        btn_add_row.setFocusPolicy(Qt.TabFocus)
         btn_add_row.setFixedHeight(28)
         btn_add_row.setStyleSheet(
-            f"QPushButton {{ background: {BG_CANVAS}; color: #94A3B8; border: 1px solid rgba(255,255,255,0.09); "
-            f"border-radius: 7px; padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { color: #F8FAFC; border-color: #38BDF8; }"
+            f"QPushButton {{ background: {t['bg_input']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
+            f"border-radius: 6px; padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
+            f"QPushButton:hover {{ color: {t['text_primary']}; border-color: {t['accent_cyan']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         btn_add_row.clicked.connect(self._add_blank_row)
 
@@ -428,7 +422,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
 
         empty_w = QFrame()
         empty_w.setStyleSheet(
-            f"QFrame {{ background: {BG_CANVAS}; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; }}"
+            f"QFrame {{ background: {t['bg_input']}; border: 1px solid {t['border_hairline']}; border-radius: 10px; }}"
         )
         ew_lay = QVBoxLayout(empty_w)
         ew_lay.setAlignment(Qt.AlignCenter)
@@ -448,10 +442,10 @@ class ScreenshotImportDialog(FramelessDialogBase):
         )
         l_e1 = QLabel("Henüz analiz edilen kayıt yok")
         l_e1.setAlignment(Qt.AlignCenter)
-        l_e1.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 700; background: transparent; border: none;")
+        l_e1.setStyleSheet(f"color: {t['text_secondary']}; font-size: 13px; font-weight: 700; background: transparent; border: none;")
         l_e2 = QLabel("Soldan ekran görüntüsü yüklediğinizde tespit edilen hisseler, lotlar ve\nmaliyetler burada düzenlenebilir olarak listelenir.")
         l_e2.setAlignment(Qt.AlignCenter)
-        l_e2.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; background: transparent; border: none;")
+        l_e2.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; background: transparent; border: none;")
         ew_lay.addWidget(l_e1)
         ew_lay.addWidget(l_e2)
 
@@ -476,27 +470,27 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.table.setStyleSheet(
             f"""
             QTableWidget {{
-                background-color: {BG_CANVAS};
-                color: #F8FAFC;
-                border: 1px solid rgba(255, 255, 255, 0.07);
+                background-color: {t['bg_surface']};
+                color: {t['text_primary']};
+                border: 1px solid {t['border_hairline']};
                 border-radius: 10px;
                 font-family: {MONO_FONT};
                 font-size: 12px;
                 outline: none;
             }}
-            QTableWidget::item {{ padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }}
-            QTableWidget::item:selected {{ background-color: rgba(56, 189, 248, 0.14); color: #F8FAFC; }}
+            QTableWidget::item {{ padding: 6px 8px; border-bottom: 1px solid {t['border_divider']}; }}
+            QTableWidget::item:selected {{ background-color: {'rgba(2, 132, 199, 0.14)' if is_light_mode() else 'rgba(56, 189, 248, 0.14)'}; color: {t['text_primary']}; }}
             QHeaderView::section {{
-                background-color: #121722;
-                color: #94A3B8;
+                background-color: {t['bg_input']};
+                color: {t['text_secondary']};
                 padding: 8px 8px;
                 border: none;
-                border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                border-bottom: 1px solid {t['border_strong']};
                 font-family: 'Segoe UI', sans-serif;
                 font-size: 10.5px;
                 font-weight: 800;
             }}
-            {SCROLLBAR_QSS}
+            {build_scrollbar_qss()}
             """
         )
         self.table.itemChanged.connect(self._update_ready_badge)
@@ -511,26 +505,21 @@ class ScreenshotImportDialog(FramelessDialogBase):
         r_foot.setSpacing(10)
         self.lbl_status = QLabel("Hazır: Ekran görüntüsü yapıştırın (Ctrl+V) veya sürükleyip bırakın.")
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;")
+        self.lbl_status.setStyleSheet(f"color: {t['text_muted']}; font-size: 11.5px; font-family: {SANS_FONT}; background: transparent; border: none;")
 
         btn_cancel = QPushButton("İptal")
         btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setFocusPolicy(Qt.NoFocus)
+        btn_cancel.setFocusPolicy(Qt.TabFocus)
         btn_cancel.setFixedHeight(36)
-        btn_cancel.setStyleSheet(GHOST_BTN_QSS)
+        btn_cancel.setStyleSheet(build_ghost_btn_qss())
         btn_cancel.clicked.connect(self.reject)
 
         self.btn_apply = QPushButton("Portföye Aktar")
         self.btn_apply.setCursor(Qt.PointingHandCursor)
-        self.btn_apply.setFocusPolicy(Qt.NoFocus)
+        self.btn_apply.setFocusPolicy(Qt.TabFocus)
         self.btn_apply.setFixedHeight(36)
         self.btn_apply.setEnabled(False)
-        self.btn_apply.setStyleSheet(
-            "QPushButton { background: #10B981; color: #041E15; border: none; border-radius: 9px; "
-            f"padding: 0 18px; font-size: 12px; font-weight: 800; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: #34D399; } "
-            "QPushButton:disabled { background: #182328; color: #475569; }"
-        )
+        self.btn_apply.setStyleSheet(build_emerald_btn_qss())
         self.btn_apply.clicked.connect(self._apply_selected_to_portfolio)
 
         r_foot.addWidget(self.lbl_status, 1)
@@ -575,7 +564,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
             "QPushButton { background: transparent; color: #94A3B8; "
             "border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 0 11px; "
             f"text-align: left; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ background: {BG_ELEVATED}; color: #F8FAFC; }}"
+            f"QPushButton:hover {{ background: {get_theme()['bg_elevated']}; color: {get_theme()['text_primary']}; }}"
         )
         is_rep = self.import_mode == "replace"
         self.btn_mode_replace.setText(f"{'●' if is_rep else '○'}  Portföy Özeti (Lot && Maliyet Güncelle)")
