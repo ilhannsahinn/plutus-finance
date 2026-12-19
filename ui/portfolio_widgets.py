@@ -48,14 +48,8 @@ from ui.theme import (
     ACCENT_CYAN,
     ACCENT_EMERALD,
     ACCENT_GOLD,
-    BG_CANVAS,
-    BG_ELEVATED,
-    BG_SURFACE,
     MONO_FONT,
     SANS_FONT,
-    TEXT_MUTED,
-    TEXT_PRIMARY,
-    TEXT_SECONDARY,
     build_pill_qss,
     get_theme,
     is_light_mode,
@@ -1947,12 +1941,14 @@ class AIStatusToast(QWidget):
         self.btn_cancel = QPushButton("✕", self)
         self.btn_cancel.setFixedSize(26, 26)
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setFocusPolicy(Qt.NoFocus)
+        self.btn_cancel.setFocusPolicy(Qt.TabFocus)
         self.btn_cancel.setToolTip("AI analizini iptal et")
+        t = get_theme()
         self.btn_cancel.setStyleSheet(
-            "QPushButton { background: transparent; color: #94A3B8; border: none; border-radius: 7px; "
+            f"QPushButton {{ background: transparent; color: {t['text_secondary']}; border: none; border-radius: 7px; "
             "font-size: 13px; font-weight: 700; } "
-            "QPushButton:hover { background: rgba(239, 68, 68, 0.22); color: #FCA5A5; }"
+            f"QPushButton:hover {{ background: rgba(239, 68, 68, 0.22); color: {t['accent_crimson']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         self.btn_cancel.move(self.width() - 36, 10)
         self.btn_cancel.clicked.connect(self.cancel_requested.emit)

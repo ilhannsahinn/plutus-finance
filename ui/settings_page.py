@@ -53,11 +53,11 @@ from ui.portfolio_widgets import (
 )
 from ui.theme import (
     MONO_FONT,
-    PRIMARY_BTN_QSS,
     SANS_FONT,
     apply_combo_view,
     build_ghost_btn_qss,
     build_input_qss,
+    build_primary_btn_qss,
     build_scrollbar_qss,
     get_theme,
     is_light_mode,
@@ -251,7 +251,7 @@ class ChangePasswordDialog(FramelessDialogBase):
         self.btn_save.setCursor(Qt.PointingHandCursor)
         self.btn_save.setFocusPolicy(Qt.TabFocus)
         self.btn_save.setFixedHeight(34)
-        self.btn_save.setStyleSheet(PRIMARY_BTN_QSS)
+        self.btn_save.setStyleSheet(build_primary_btn_qss())
         self.btn_save.clicked.connect(self._submit)
 
         f_lay.addWidget(self.btn_cancel)
@@ -366,7 +366,7 @@ class ErrorLogViewerDialog(FramelessDialogBase):
         btn_ok = QPushButton("Kapat")
         btn_ok.setCursor(Qt.PointingHandCursor)
         btn_ok.setFixedHeight(34)
-        btn_ok.setStyleSheet(PRIMARY_BTN_QSS)
+        btn_ok.setStyleSheet(build_primary_btn_qss())
         btn_ok.clicked.connect(self.accept)
 
         foot.addWidget(btn_clear)

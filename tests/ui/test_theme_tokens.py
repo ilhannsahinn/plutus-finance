@@ -1,7 +1,35 @@
 # -*- coding: utf-8 -*-
+import ast
+from pathlib import Path
 import unittest
 
 from ui import theme
+
+_FORBIDDEN_STATIC_DARK_CONSTANTS = frozenset(
+    {
+        "BG_CANVAS",
+        "BG_SIDEBAR",
+        "BG_SURFACE",
+        "BG_ELEVATED",
+        "ROW_HOVER",
+        "BORDER_HAIRLINE",
+        "BORDER_DIVIDER",
+        "BORDER_TOP_GLOW",
+        "TEXT_PRIMARY",
+        "TEXT_SECONDARY",
+        "TEXT_MUTED",
+        "MAIN_WINDOW_QSS",
+        "DIALOG_FRAME_QSS",
+        "INPUT_QSS",
+        "PRIMARY_BTN_QSS",
+        "EMERALD_BTN_QSS",
+        "GHOST_BTN_QSS",
+        "DANGER_BTN_QSS",
+        "MENU_QSS",
+        "SCROLLBAR_QSS",
+        "SCROLLAREA_QSS",
+    }
+)
 
 
 class TestThemeTokens(unittest.TestCase):
@@ -57,6 +85,20 @@ class TestThemeTokens(unittest.TestCase):
             self.assertIn("border-radius: 999px", rnd_pill)
             self.assertIn(theme.get_theme(mode)["ghost_bg"], neutral_pill)
             self.assertIn(expected_bg, theme.build_main_window_qss(mode))
+
+    def test_zero_static_dark_constants_imported_outside_theme(self):
+        ui_dir = Path(__file__).resolve().parents[2] / "ui"
+        offenders = []
+        for py_file in sorted(ui_dir.glob("*.py")):
+            if py_file.name == "theme.py":
+                continue
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("theme"):
+                    for alias in node.names:
+                        if alias.name in _FORBIDDEN_STATIC_DARK_CONSTANTS:
+                            offenders.append(f"{py_file.name}:{node.lineno} imports {alias.name}")
+        self.assertEqual(offenders, [], f"Forbidden static dark constant imports found: {offenders}")
 
 
 if __name__ == "__main__":

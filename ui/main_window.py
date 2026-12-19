@@ -82,18 +82,8 @@ from ui.theme import (
     ACCENT_CYAN,
     ACCENT_EMERALD,
     ACCENT_GOLD,
-    BG_CANVAS,
-    BG_ELEVATED,
-    BG_SIDEBAR,
-    BG_SURFACE,
-    MAIN_WINDOW_QSS,
     MONO_FONT,
     SANS_FONT,
-    SCROLLAREA_QSS,
-    SCROLLBAR_QSS,
-    TEXT_MUTED,
-    TEXT_PRIMARY,
-    TEXT_SECONDARY,
     apply_combo_view,
     build_ghost_btn_qss,
     build_hero_card_qss,
@@ -161,7 +151,9 @@ class FinanceApp(QMainWindow):
         "QPushButton:pressed { background: #0369A1; }"
     )
 
-    _LEDGER_SCROLL_QSS = f"QScrollArea {{ border: none; background: transparent; }} {SCROLLBAR_QSS}"
+    @staticmethod
+    def _ledger_scroll_qss() -> str:
+        return f"QScrollArea {{ border: none; background: transparent; }} {build_scrollbar_qss()}"
 
     def __init__(self, engine=None):
         super().__init__()
@@ -241,9 +233,10 @@ class FinanceApp(QMainWindow):
     # ── UI Construction ──
 
     def _init_ui(self):
+        t = get_theme()
         central = QWidget()
         self.setCentralWidget(central)
-        central.setStyleSheet(f"background: {BG_CANVAS}; border-radius: 0;")
+        central.setStyleSheet(f"background: {t['bg_canvas']}; border-radius: 0;")
         root_lay = QVBoxLayout(central)
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
@@ -262,13 +255,13 @@ class FinanceApp(QMainWindow):
         self._build_sidebar(body_row)
 
         self._stage_wrap = QWidget()
-        self._stage_wrap.setStyleSheet(f"background: {BG_CANVAS};")
+        self._stage_wrap.setStyleSheet(f"background: {t['bg_canvas']};")
         stage_lay = QVBoxLayout(self._stage_wrap)
         stage_lay.setContentsMargins(0, 0, 0, 0)
         stage_lay.setSpacing(0)
 
         self.pages = QStackedWidget()
-        self.pages.setStyleSheet(f"background: {BG_CANVAS};")
+        self.pages.setStyleSheet(f"background: {t['bg_canvas']};")
         stage_lay.addWidget(self.pages, 1)
 
         # Discrete bottom-right resize grip
@@ -292,13 +285,13 @@ class FinanceApp(QMainWindow):
         self._build_market_page()
 
         self._perf_wrap = QWidget()
-        self._perf_wrap.setStyleSheet(f"background: {BG_CANVAS};")
+        self._perf_wrap.setStyleSheet(f"background: {t['bg_canvas']};")
         perf_lay = QVBoxLayout(self._perf_wrap)
         perf_lay.setContentsMargins(24, 18, 24, 12)
         perf_lay.setSpacing(12)
         self._perf_hdr = QLabel("Performans Analizi")
         self._perf_hdr.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; "
+            f"color: {t['text_primary']}; font-size: 20px; font-weight: 800; font-family: {SANS_FONT}; "
             "background: transparent; border: none;"
         )
         perf_lay.addWidget(self._perf_hdr)
@@ -1763,7 +1756,7 @@ class FinanceApp(QMainWindow):
         if not details:
             self.lbl_pos_count.setText("Pozisyonlar (0)")
             lbl = QLabel("Henüz hisse eklenmedi.\nSağ üstten '+ Hisse Ekle' veya 'Görselden Aktar' kullanabilirsiniz.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 48px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 48px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.port_vbox.insertWidget(0, lbl)
             return
@@ -1787,7 +1780,7 @@ class FinanceApp(QMainWindow):
 
         if not filtered:
             lbl = QLabel(f"'{q}' aramasıyla eşleşen portföy hissesi bulunamadı.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 36px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 36px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.port_vbox.insertWidget(0, lbl)
             return
@@ -1885,7 +1878,7 @@ class FinanceApp(QMainWindow):
 
         if not div_items:
             lbl = QLabel("Portföyünüzde henüz temettü verisi bulunan hisse yok.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 36px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 36px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.div_vbox.insertWidget(0, lbl)
             return
@@ -1991,7 +1984,7 @@ class FinanceApp(QMainWindow):
         valid_favs = [f for f in (fav_details or []) if f.get("status") == "success"]
         if not valid_favs:
             lbl = QLabel("Henüz favori hisse eklenmedi.\nYukarıdan hisse seçip '+ Ekle' butonuna basabilirsiniz.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 40px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 40px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.fav_vbox.insertWidget(0, lbl)
             return
@@ -2035,7 +2028,7 @@ class FinanceApp(QMainWindow):
         active_items = [(n, q) for n, q in (user_assets or {}).items() if to_decimal(q, "0") > Decimal("0")]
         if not active_items:
             lbl = QLabel("Henüz döviz veya değerli maden varlığı eklenmedi.\n'+ Varlık Ekle' veya 'Görselden Aktar' kullanabilirsiniz.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 40px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 40px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.asset_vbox.insertWidget(0, lbl)
             return
@@ -2238,7 +2231,7 @@ class FinanceApp(QMainWindow):
         self._clear_vbox(self.news_vbox)
         if not self._all_news:
             lbl = QLabel("Henüz haber yüklenmedi. Sol menüden 'Güncelle' butonuna basabilirsiniz.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 40px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 40px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.news_vbox.insertWidget(0, lbl)
             self.lbl_news_count.setVisible(False)
@@ -2267,7 +2260,7 @@ class FinanceApp(QMainWindow):
 
         if not filtered:
             lbl = QLabel("Seçili filtre veya aramayla eşleşen haber bulunamadı.")
-            lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 36px; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {get_theme()['text_muted']}; font-size: 13px; padding: 36px; background: transparent; border: none;")
             lbl.setAlignment(Qt.AlignCenter)
             self.news_vbox.insertWidget(0, lbl)
             return
