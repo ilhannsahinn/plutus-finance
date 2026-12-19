@@ -119,7 +119,7 @@ class SegmentedControl(QFrame):
         for val, label in self._options:
             btn = QPushButton(str(label))
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setFocusPolicy(Qt.TabFocus)
             btn.setFixedHeight(22)
             btn.clicked.connect(lambda _, v=val: self._on_clicked(v))
             self._buttons[val] = btn
@@ -156,12 +156,14 @@ class SegmentedControl(QFrame):
             f"stop:0 {'rgba(2, 132, 199, 0.16)' if light else 'rgba(56, 189, 248, 0.24)'}, "
             f"stop:1 {'rgba(124, 58, 237, 0.16)' if light else 'rgba(139, 92, 246, 0.24)'}); "
             f"color: {t['text_primary']}; border: 1px solid {'rgba(2, 132, 199, 0.45)' if light else 'rgba(139, 92, 246, 0.46)'}; "
-            f"border-radius: 6px; padding: 0 9px; font-size: 10.5px; font-weight: 800; font-family: {SANS_FONT}; }}"
+            f"border-radius: 6px; padding: 0 9px; font-size: 10.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
             f"QPushButton {{ background: transparent; color: {t['text_muted']}; border: none; border-radius: 6px; "
             f"padding: 0 9px; font-size: 10.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ color: {t['text_primary']}; background: {t['bg_elevated']}; }}"
+            f"QPushButton:hover {{ color: {t['text_primary']}; background: {t['bg_elevated']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         for v, btn in self._buttons.items():
             btn.setStyleSheet(act_qss if v == self._value else idle_qss)
@@ -240,14 +242,14 @@ class ChangePasswordDialog(FramelessDialogBase):
 
         self.btn_cancel = QPushButton("İptal")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setFocusPolicy(Qt.NoFocus)
+        self.btn_cancel.setFocusPolicy(Qt.TabFocus)
         self.btn_cancel.setFixedHeight(34)
         self.btn_cancel.setStyleSheet(build_ghost_btn_qss())
         self.btn_cancel.clicked.connect(self.reject)
 
         self.btn_save = QPushButton("Şifreyi Güncelle")
         self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.setFocusPolicy(Qt.NoFocus)
+        self.btn_save.setFocusPolicy(Qt.TabFocus)
         self.btn_save.setFixedHeight(34)
         self.btn_save.setStyleSheet(PRIMARY_BTN_QSS)
         self.btn_save.clicked.connect(self._submit)
@@ -341,7 +343,7 @@ class ErrorLogViewerDialog(FramelessDialogBase):
         self.txt.setReadOnly(True)
         self.txt.setStyleSheet(
             f"QTextEdit {{ background: {t['bg_input']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; "
-            f"border-radius: 9px; padding: 10px; font-family: {MONO_FONT}; font-size: 11.5px; }} "
+            f"border-radius: 8px; padding: 10px; font-family: {MONO_FONT}; font-size: 11.5px; }} "
             f"{build_scrollbar_qss()}"
         )
         self.txt.setPlainText(self.engine.read_error_log_tail(200) if self.engine else "Motor hazır değil.")
@@ -414,6 +416,7 @@ class SettingsPage(QWidget):
         self._row_hints: list = []
         self._small_btns: list = []
         self._accent_btns: list = []
+        self._link_buttons: list = []
         self._mock_boxes: list = []
         self._seg_controls: list = []
         self._switches: list = []
@@ -475,7 +478,7 @@ class SettingsPage(QWidget):
 
         self.btn_hero_backup = QPushButton("Tam Yedek Al (.zip)")
         self.btn_hero_backup.setCursor(Qt.PointingHandCursor)
-        self.btn_hero_backup.setFocusPolicy(Qt.NoFocus)
+        self.btn_hero_backup.setFocusPolicy(Qt.TabFocus)
         self.btn_hero_backup.setFixedHeight(34)
         self.btn_hero_backup.clicked.connect(self._prompt_create_backup)
 
@@ -560,7 +563,7 @@ class SettingsPage(QWidget):
     def _make_small_btn(self, text: str, accent: bool = False) -> QPushButton:
         b = QPushButton(text)
         b.setCursor(Qt.PointingHandCursor)
-        b.setFocusPolicy(Qt.NoFocus)
+        b.setFocusPolicy(Qt.TabFocus)
         b.setFixedHeight(28)
         if accent:
             self._accent_btns.append(b)
@@ -571,7 +574,7 @@ class SettingsPage(QWidget):
     def _build_card_ai(self) -> QFrame:
         self.btn_test_ai = QPushButton("Test Et")
         self.btn_test_ai.setCursor(Qt.PointingHandCursor)
-        self.btn_test_ai.setFocusPolicy(Qt.NoFocus)
+        self.btn_test_ai.setFocusPolicy(Qt.TabFocus)
         self.btn_test_ai.setFixedHeight(24)
         self.btn_test_ai.clicked.connect(self._test_api_key)
 
@@ -594,8 +597,8 @@ class SettingsPage(QWidget):
         self.lbl_masked_key = QLabel("Henüz API anahtarı girilmedi")
         btn_chg_k = QPushButton("Değiştir")
         btn_chg_k.setCursor(Qt.PointingHandCursor)
-        btn_chg_k.setFocusPolicy(Qt.NoFocus)
-        btn_chg_k.setStyleSheet("QPushButton { background: transparent; color: #38BDF8; border: none; font-size: 11px; font-weight: 800; } QPushButton:hover { text-decoration: underline; }")
+        btn_chg_k.setFocusPolicy(Qt.TabFocus)
+        self._link_buttons.append(btn_chg_k)
         btn_chg_k.clicked.connect(self._edit_api_key)
         kb_lay.addWidget(self.lbl_masked_key, 1)
         kb_lay.addWidget(btn_chg_k)
@@ -741,8 +744,8 @@ class SettingsPage(QWidget):
         self.lbl_report_title = QLabel("Plutus Portföy Raporu (Varsayılan)")
         btn_ed_t = QPushButton("Düzenle")
         btn_ed_t.setCursor(Qt.PointingHandCursor)
-        btn_ed_t.setFocusPolicy(Qt.NoFocus)
-        btn_ed_t.setStyleSheet("QPushButton { background: transparent; color: #38BDF8; border: none; font-size: 11px; font-weight: 700; } QPushButton:hover { text-decoration: underline; }")
+        btn_ed_t.setFocusPolicy(Qt.TabFocus)
+        self._link_buttons.append(btn_ed_t)
         btn_ed_t.clicked.connect(self._edit_report_title)
         tb_lay.addWidget(self.lbl_report_title, 1)
         tb_lay.addWidget(btn_ed_t)
@@ -883,7 +886,7 @@ class SettingsPage(QWidget):
             f"QFrame#SettingsHero {{ "
             f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['bg_card_top']}, stop:1 {t['bg_card_bot']}); "
             f"border: 1px solid {t['border_hairline']}; border-top: 1px solid {t['border_top_glow']}; "
-            f"border-left: 3px solid {t['accent_cyan']}; border-radius: 13px; }}"
+            f"border-left: 3px solid {t['accent_cyan']}; border-radius: 12px; }}"
         )
         self.lbl_username.setStyleSheet(
             f"color: {t['text_primary']}; font-size: 16px; font-weight: 800; font-family: {SANS_FONT}; background: transparent; border: none;"
@@ -901,14 +904,15 @@ class SettingsPage(QWidget):
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #7C3AED); "
             "color: #FFFFFF; border: 1px solid rgba(167, 139, 250, 0.48); border-radius: 8px; padding: 0 14px; "
             f"font-size: 11.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38BDF8, stop:1 #8B5CF6); }"
+            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38BDF8, stop:1 #8B5CF6); } "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
 
         bento_qss = (
             f"QFrame#SettingsBento {{ "
             f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['bg_card_top']}, stop:1 {t['bg_card_bot']}); "
             f"border: 1px solid {t['border_hairline']}; border-top: 1px solid {t['border_top_glow']}; "
-            "border-radius: 13px; }"
+            "border-radius: 12px; }"
         )
         for c in self._bento_cards:
             c.setStyleSheet(bento_qss)
@@ -936,25 +940,36 @@ class SettingsPage(QWidget):
 
         sm_qss = (
             f"QPushButton {{ background: {t['ghost_bg']}; color: {t['ghost_fg']}; border: 1px solid {t['border_strong']}; "
-            f"border-radius: 7px; padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
+            f"border-radius: 6px; padding: 0 11px; font-size: 11px; font-weight: 700; font-family: {SANS_FONT}; }} "
             f"QPushButton:hover {{ background: {t['ghost_hover']}; color: {t['text_primary']}; border-color: {t['accent_cyan']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }} "
             f"QPushButton:disabled {{ color: {t['text_muted']}; }}"
         )
         acc_qss = (
             f"QPushButton {{ background: {t['ghost_bg']}; color: {t['accent_cyan']}; border: 1px solid {t['border_strong']}; "
-            f"border-radius: 7px; padding: 0 11px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ background: rgba(14, 165, 233, 0.14); border-color: {t['accent_cyan']}; }}"
+            f"border-radius: 6px; padding: 0 11px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            f"QPushButton:hover {{ background: rgba(14, 165, 233, 0.14); border-color: {t['accent_cyan']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
+        )
+        link_qss = (
+            f"QPushButton {{ background: transparent; color: {t['accent_cyan']}; border: none; border-radius: 4px; "
+            f"padding: 1px 4px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            f"QPushButton:hover {{ text-decoration: underline; }} "
+            f"QPushButton:focus {{ border: 1px solid {t['accent_cyan']}; outline: none; }}"
         )
         for b in self._small_btns:
             b.setStyleSheet(sm_qss)
         for b in self._accent_btns:
             b.setStyleSheet(acc_qss)
+        for b in self._link_buttons:
+            b.setStyleSheet(link_qss)
 
         self.btn_test_ai.setStyleSheet(
             f"QPushButton {{ background: rgba(16, 185, 129, 0.12); color: {t['accent_emerald']}; "
             "border: 1px solid rgba(16, 185, 129, 0.32); border-radius: 6px; padding: 0 9px; "
             "font-size: 10px; font-weight: 800; } "
-            "QPushButton:hover { background: rgba(16, 185, 129, 0.22); }"
+            "QPushButton:hover { background: rgba(16, 185, 129, 0.22); } "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
 
         mock_qss = (
