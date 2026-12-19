@@ -37,6 +37,8 @@ class TestOcrDialogAndChatWidget(unittest.TestCase):
             self.assertNotIn("#0B0E14", table_qss)
             self.assertIn("#0F172A", table_qss)
             self.assertTrue(all(b.focusPolicy() != Qt.NoFocus for b in dlg.findChildren(QPushButton)))
+            self.assertGreaterEqual(dlg.btn_apply.minimumWidth(), 156)
+            self.assertIn(":focus", dlg.btn_analyze.styleSheet())
         finally:
             dlg.close()
             dlg.deleteLater()
@@ -60,6 +62,7 @@ class TestOcrDialogAndChatWidget(unittest.TestCase):
             chat.apply_theme()
             self.assertIn("#121721", chat.chat_frame.styleSheet())
             self.assertIn("#EF4444", chat._btn_close.styleSheet())
+            self.assertIn(":focus", chat.btn_bubble.styleSheet())
 
             # Open drawer; mid-flight toggle reverses cleanly (interruptible)
             chat.toggle_drawer()

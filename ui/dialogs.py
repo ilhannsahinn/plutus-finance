@@ -291,12 +291,6 @@ class AIReportDialog(FramelessDialogBase):
         re.IGNORECASE,
     )
 
-    _GHOST_BTN_QSS = (
-        "QPushButton { background: #161C28; color: #E2E8F0; border: 1px solid rgba(255, 255, 255, 0.10); "
-        f"border-radius: 8px; padding: 0 14px; font-size: 12px; font-weight: 700; font-family: {SANS_FONT}; }} "
-        "QPushButton:hover { background: #1D2636; border-color: rgba(56, 189, 248, 0.45); color: #FFFFFF; }"
-    )
-
     def __init__(self, ticker: str, report_text: str, parent=None, metrics: dict = None):
         super().__init__(parent=parent, width=764, height=604, fixed=False)
         self.setMinimumSize(680, 520)
@@ -694,40 +688,6 @@ def _fmt_tr_num_dlg(val: float, decimals: int = 2) -> str:
 class DividendCalendarDialog(FramelessDialogBase):
     """Bento Pro BIST100 dividend calendar with 3 KPI tiles, live filters, and month-grouped yield bars."""
 
-    _BENTO_QSS = (
-        "QFrame#DivBento { "
-        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
-        "border: 1px solid rgba(255, 255, 255, 0.08); "
-        "border-top: 1px solid rgba(255, 255, 255, 0.14); "
-        "border-radius: 11px; }"
-    )
-    _ROW_QSS = (
-        "QFrame#DivRow { "
-        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141A27, stop:1 #101520); "
-        "border: 1px solid rgba(255, 255, 255, 0.07); "
-        "border-top: 1px solid rgba(255, 255, 255, 0.12); "
-        "border-radius: 10px; } "
-        "QFrame#DivRow:hover { background: #182132; border-color: rgba(56, 189, 248, 0.34); }"
-    )
-    _ROW_PAID_QSS = (
-        "QFrame#DivRowPaid { "
-        "background: #0D1119; "
-        "border: 1px solid rgba(255, 255, 255, 0.05); "
-        "border-radius: 10px; } "
-        "QFrame#DivRowPaid:hover { background: #131926; }"
-    )
-    _CHIP_ACT_QSS = (
-        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-        "stop:0 rgba(56, 189, 248, 0.22), stop:1 rgba(139, 92, 246, 0.22)); "
-        "color: #F8FAFC; border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 7px; "
-        f"padding: 0 12px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
-    )
-    _CHIP_IDLE_QSS = (
-        "QPushButton { background: #101520; color: #94A3B8; border: 1px solid rgba(255, 255, 255, 0.08); "
-        f"border-radius: 7px; padding: 0 12px; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; }} "
-        "QPushButton:hover { color: #F8FAFC; border-color: rgba(56, 189, 248, 0.35); }"
-    )
-
     def __init__(self, engine, parent=None):
         super().__init__(parent=parent, width=920, height=650, fixed=False)
         self.engine = engine
@@ -780,6 +740,7 @@ class DividendCalendarDialog(FramelessDialogBase):
         self.btn_refresh.setCursor(Qt.PointingHandCursor)
         self.btn_refresh.setFocusPolicy(Qt.TabFocus)
         self.btn_refresh.setFixedHeight(34)
+        self.btn_refresh.setMinimumWidth(138)
         self.btn_refresh.setStyleSheet(
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #7C3AED); "
             "color: #FFFFFF; border: 1px solid rgba(167, 139, 250, 0.45); border-radius: 8px; padding: 0 15px; "

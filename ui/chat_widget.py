@@ -69,6 +69,10 @@ class AIChatWidget(QWidget):
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #6366F1);
                 border-color: #7DD3FC;
             }
+            QPushButton:focus {
+                border: 1.5px solid #38BDF8;
+                outline: none;
+            }
             """
         )
         self.btn_bubble.clicked.connect(self.toggle_drawer)
@@ -186,6 +190,10 @@ class AIChatWidget(QWidget):
                 QPushButton:hover {
                     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #7C3AED);
                 }
+                QPushButton:focus {
+                    border: 1.5px solid #0284C7;
+                    outline: none;
+                }
                 """
             )
         else:
@@ -199,6 +207,10 @@ class AIChatWidget(QWidget):
                 QPushButton:hover {
                     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0EA5E9, stop:1 #6366F1);
                     border-color: #7DD3FC;
+                }
+                QPushButton:focus {
+                    border: 1.5px solid #38BDF8;
+                    outline: none;
                 }
                 """
             )

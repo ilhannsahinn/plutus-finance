@@ -360,12 +360,14 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.btn_analyze.setCursor(Qt.PointingHandCursor)
         self.btn_analyze.setFocusPolicy(Qt.TabFocus)
         self.btn_analyze.setEnabled(False)
+        t_ocr = get_theme()
         self.btn_analyze.setStyleSheet(
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #7C3AED); "
             "color: #FFFFFF; border: 1px solid rgba(167, 139, 250, 0.48); border-radius: 10px; "
             f"font-size: 12.5px; font-weight: 800; font-family: {SANS_FONT}; }} "
             "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38BDF8, stop:1 #8B5CF6); } "
-            "QPushButton:disabled { background: #1A2232; color: #475569; border-color: rgba(255,255,255,0.06); }"
+            f"QPushButton:focus {{ border: 1.5px solid {t_ocr['accent_cyan']}; outline: none; }} "
+            f"QPushButton:disabled {{ background: {t_ocr['bg_elevated']}; color: {t_ocr['text_muted']}; border-color: {t_ocr['border_hairline']}; }}"
         )
         self.btn_analyze.clicked.connect(self._start_ocr_analysis)
         left_col.addWidget(self.btn_analyze)
@@ -518,6 +520,7 @@ class ScreenshotImportDialog(FramelessDialogBase):
         self.btn_apply.setCursor(Qt.PointingHandCursor)
         self.btn_apply.setFocusPolicy(Qt.TabFocus)
         self.btn_apply.setFixedHeight(36)
+        self.btn_apply.setMinimumWidth(156)
         self.btn_apply.setEnabled(False)
         self.btn_apply.setStyleSheet(build_emerald_btn_qss())
         self.btn_apply.clicked.connect(self._apply_selected_to_portfolio)

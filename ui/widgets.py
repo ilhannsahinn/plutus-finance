@@ -666,7 +666,7 @@ class CustomTitleBar(QWidget):
                 # Restore maximized window cleanly anchored under cursor before moving
                 rel_x = event.pos().x() / max(1, self.width())
                 self._window.showNormal()
-                self.btn_max.setText("⛶")
+                self.btn_max.setText("□")
                 new_x = int(event.globalPos().x() - self._window.width() * rel_x)
                 new_y = int(event.globalPos().y() - 18)
                 self._window.move(new_x, new_y)

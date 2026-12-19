@@ -53,6 +53,8 @@ class TestDialogsAndAuth(unittest.TestCase):
                 ]
                 for dlg in dialogs:
                     try:
+                        if isinstance(dlg, DividendCalendarDialog):
+                            self.assertGreaterEqual(dlg.btn_refresh.minimumWidth(), 134)
                         self.assertIn(expected_surface, dlg.shell.styleSheet())
                         for btn in dlg.findChildren(QPushButton):
                             self.assertNotEqual(btn.focusPolicy(), Qt.NoFocus, f"NoFocus on {dlg.__class__.__name__}: {btn.text()}")
@@ -79,6 +81,14 @@ class TestDialogsAndAuth(unittest.TestCase):
                 ]
                 for dlg in auth_dlgs:
                     try:
+                        if isinstance(dlg, LoginDialog) and mode == "light":
+                            from PyQt5.QtWidgets import QLabel
+                            for lbl in dlg.findChildren(QLabel):
+                                self.assertNotIn("#161C28", lbl.styleSheet())
+                            from ui.auth_dialogs import _ProfilePillButton
+                            pill = _ProfilePillButton("ilhan", "#0284C7")
+                            pill.grab()
+                            pill.deleteLater()
                         self.assertIn(expected_surface, dlg.shell.styleSheet())
                         for btn in dlg.findChildren(QPushButton):
                             self.assertNotEqual(btn.focusPolicy(), Qt.NoFocus, f"NoFocus on {dlg.__class__.__name__}: {btn.text()}")

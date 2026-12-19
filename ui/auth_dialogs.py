@@ -317,25 +317,25 @@ class _ObsidianCheckBox(QCheckBox):
         y_off = (self.height() - box_size) / 2.0
         box = QRectF(1.0, y_off, box_size, box_size)
 
+        t = get_theme()
         if self.isChecked():
             grad = QLinearGradient(box.topLeft(), box.bottomRight())
-            grad.setColorAt(0.0, QColor(ACCENT_CYAN))
-            grad.setColorAt(1.0, QColor(ACCENT_BLUE))
+            grad.setColorAt(0.0, QColor(t["accent_cyan"]))
+            grad.setColorAt(1.0, QColor(t["accent_blue"]))
             p.setBrush(QBrush(grad))
-            p.setPen(QPen(QColor(56, 189, 248, 190), 1.0))
+            p.setPen(QPen(QColor(t["accent_cyan"]), 1.0))
             p.drawRoundedRect(box, 4.5, 4.5)
 
-            tick_pen = QPen(QColor("#0B0E14"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            tick_pen = QPen(QColor("#FFFFFF" if is_light_mode() else "#0B0E14"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             p.setPen(tick_pen)
             p.drawLine(QPointF(box.left() + 4.0, box.top() + 8.2), QPointF(box.left() + 7.0, box.top() + 11.2))
             p.drawLine(QPointF(box.left() + 7.0, box.top() + 11.2), QPointF(box.left() + 12.2, box.top() + 5.2))
         else:
-            p.setBrush(QColor("#0B0E14"))
-            border_clr = QColor(ACCENT_CYAN) if self._hovered else QColor(255, 255, 255, 42)
+            p.setBrush(QColor(t["bg_input"]))
+            border_clr = QColor(t["accent_cyan"]) if self._hovered else QColor(t["border_strong"])
             p.setPen(QPen(border_clr, 1.1))
             p.drawRoundedRect(box, 4.5, 4.5)
 
-        t = get_theme()
         p.setPen(QColor(t["text_primary"] if self._hovered else t["text_secondary"]))
         p.setFont(self._label_font)
         text_rect = QRectF(box_size + 9.0, 0, self.width() - box_size - 9.0, self.height())
@@ -408,24 +408,31 @@ class _ProfilePillButton(QPushButton):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        t = get_theme()
+        light = is_light_mode()
 
         rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
         if self._active:
-            bg = QColor(14, 165, 233, 38)
-            border = QColor(ACCENT_CYAN)
+            bg = QColor(2, 132, 199, 28) if light else QColor(14, 165, 233, 38)
+            border = QColor(t["accent_cyan"])
             bw = 1.4
         elif self._hovered:
-            bg = QColor("#1D2636")
-            border = QColor(56, 189, 248, 128)
+            bg = QColor(t["ghost_hover"])
+            border = QColor(t["accent_cyan"])
             bw = 1.1
         else:
-            bg = QColor("#161C28")
-            border = QColor(255, 255, 255, 24)
+            bg = QColor(t["ghost_bg"])
+            border = QColor(t["border_strong"])
             bw = 1.0
 
         p.setBrush(bg)
         p.setPen(QPen(border, bw))
         p.drawRoundedRect(rect, 10.0, 10.0)
+
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(t["accent_cyan"]), 1.5))
+            p.drawRoundedRect(rect, 10.0, 10.0)
 
         # Centered content block: [22px circle monogram] + 9px gap + [elided username]
         font = p.font()
@@ -466,7 +473,7 @@ class _ProfilePillButton(QPushButton):
 
         # Username text
         p.setFont(font)
-        p.setPen(QColor("#FFFFFF" if (self._active or self._hovered) else "#E2E8F0"))
+        p.setPen(QColor(t["text_primary"]))
         text_rect = QRectF(start_x + avatar_d + gap, 0, text_w + 4, self.height())
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
 
@@ -474,13 +481,13 @@ class _ProfilePillButton(QPushButton):
         if self._hovered:
             cr = self._close_rect()
             if self._close_hovered:
-                p.setBrush(QColor(239, 68, 68, 56))
-                p.setPen(QPen(QColor(248, 113, 113, 160), 1.0))
-                x_clr = QColor("#FCA5A5")
+                p.setBrush(QColor(239, 68, 68, 42))
+                p.setPen(QPen(QColor(t["accent_crimson"]), 1.0))
+                x_clr = QColor(t["accent_crimson"])
             else:
-                p.setBrush(QColor(255, 255, 255, 14))
+                p.setBrush(QColor(15, 23, 42, 16) if light else QColor(255, 255, 255, 14))
                 p.setPen(Qt.NoPen)
-                x_clr = QColor("#94A3B8")
+                x_clr = QColor(t["text_secondary"])
             p.drawEllipse(cr)
             cx, cy = cr.center().x(), cr.center().y()
             d_x = 3.2
@@ -615,14 +622,6 @@ class _RemoveProfileDialog(FramelessDialogBase):
 
 class _AuthInputRow(QFrame):
     """Sleek elevated input field with smooth cyan focus border and optional password toggle."""
-
-    _IDLE_QSS = (
-        "QFrame#AuthInputRow { background: #161C28; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 10px; } "
-        "QFrame#AuthInputRow:hover { background: #19202E; border-color: rgba(255, 255, 255, 0.16); }"
-    )
-    _FOCUS_QSS = (
-        "QFrame#AuthInputRow { background: #0E131D; border: 1.5px solid #38BDF8; border-radius: 10px; }"
-    )
 
     def __init__(self, line_edit: QLineEdit, is_password: bool = False, parent=None):
         super().__init__(parent)
@@ -1055,17 +1054,6 @@ class LoginDialog(FramelessDialogBase):
         "QPushButton:disabled { background: #18202C; color: #64748B; border-color: rgba(255,255,255,0.06); }"
     )
 
-    _PROFILE_BTN_IDLE = (
-        "QPushButton { background: #161C28; color: #E2E8F0; border: 1px solid rgba(255, 255, 255, 0.10); "
-        f"border-radius: 10px; padding: 0 12px; font-size: 12.5px; font-weight: 700; font-family: {SANS_FONT}; }} "
-        "QPushButton:hover { background: #1D2636; border-color: rgba(56, 189, 248, 0.50); color: #FFFFFF; }"
-    )
-
-    _PROFILE_BTN_ACTIVE = (
-        "QPushButton { background: rgba(14, 165, 233, 0.16); color: #F8FAFC; border: 1.5px solid #38BDF8; "
-        f"border-radius: 10px; padding: 0 12px; font-size: 12.5px; font-weight: 800; font-family: {SANS_FONT}; }}"
-    )
-
     def __init__(self, engine, parent=None):
         super().__init__(parent=parent, width=880, height=564, fixed=True)
         self.engine = engine
@@ -1365,14 +1353,15 @@ class LoginDialog(FramelessDialogBase):
         lay.addSpacing(12)
 
         # Two crisp trust pills matching the balanced two-column bottom rhythm
+        t = get_theme()
         trust_row = QHBoxLayout()
         trust_row.setSpacing(10)
-        for text in ("🔒  %100 Çevrimdışı Veri", "🛡️  PBKDF2-HMAC Koruması"):
+        for text in ("•  %100 Çevrimdışı Veri", "•  PBKDF2-HMAC Koruması"):
             pill = QLabel(text)
             pill.setAlignment(Qt.AlignCenter)
             pill.setFixedHeight(40)
             pill.setStyleSheet(
-                "QLabel { background: #161C28; color: #94A3B8; border: 1px solid rgba(255, 255, 255, 0.08); "
+                f"QLabel {{ background: {t['ghost_bg']}; color: {t['text_secondary']}; border: 1px solid {t['border_hairline']}; "
                 f"border-radius: 10px; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; }}"
             )
             trust_row.addWidget(pill, 1)
@@ -1407,19 +1396,20 @@ class LoginDialog(FramelessDialogBase):
                 w.setParent(None)
                 w.deleteLater()
 
+        ghost_qss = build_ghost_btn_qss()
         if not self._all_profiles:
             if self._hidden_count > 0:
                 btn_restore = QPushButton(f"Gizlenen Profilleri Göster ({self._hidden_count})")
                 btn_restore.setFixedHeight(42)
                 btn_restore.setCursor(Qt.PointingHandCursor)
-                btn_restore.setStyleSheet(self._PROFILE_BTN_IDLE)
+                btn_restore.setStyleSheet(ghost_qss)
                 btn_restore.clicked.connect(self._restore_all_hidden_profiles)
                 self.profiles_row.addWidget(btn_restore, 1)
             else:
                 btn_first = QPushButton("İlk Yerel Profilinizi Oluşturun  →")
                 btn_first.setFixedHeight(42)
                 btn_first.setCursor(Qt.PointingHandCursor)
-                btn_first.setStyleSheet(self._PROFILE_BTN_IDLE)
+                btn_first.setStyleSheet(ghost_qss)
                 btn_first.clicked.connect(lambda: self._switch(1))
                 self.profiles_row.addWidget(btn_first, 1)
             return
@@ -1441,7 +1431,7 @@ class LoginDialog(FramelessDialogBase):
             btn_more.setFixedSize(46, 42)
             btn_more.setCursor(Qt.PointingHandCursor)
             btn_more.setToolTip("Diğer profilleri göster veya yönet")
-            btn_more.setStyleSheet(self._PROFILE_BTN_IDLE)
+            btn_more.setStyleSheet(ghost_qss)
             btn_more.clicked.connect(lambda _, b=btn_more: self._open_more_profiles_menu(b))
             self.profiles_row.addWidget(btn_more)
 
