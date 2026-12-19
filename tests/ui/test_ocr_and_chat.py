@@ -61,17 +61,27 @@ class TestOcrDialogAndChatWidget(unittest.TestCase):
             self.assertIn("#121721", chat.chat_frame.styleSheet())
             self.assertIn("#EF4444", chat._btn_close.styleSheet())
 
-            # Open drawer; re-entrant toggle during Running animation is ignored
+            # Open drawer; mid-flight toggle reverses cleanly (interruptible)
             chat.toggle_drawer()
-            self.assertIsNotNone(chat._drawer_anim)
-            anim_ref = chat._drawer_anim
-            chat.toggle_drawer()
-            self.assertIs(chat._drawer_anim, anim_ref)
+            self.assertTrue(chat._drawer_open)
+            self.assertTrue(chat.chat_frame.isVisible())
+            anim_open = chat._drawer_anim
+            self.assertIsNotNone(anim_open)
 
-            # Finish animation and test Esc dismissal
+            # Interrupt mid-flight to close
+            chat.toggle_drawer()
+            self.assertFalse(chat._drawer_open)
+            self.assertIsNot(chat._drawer_anim, anim_open)
+
+            # Interrupt again to re-open cleanly
+            chat.toggle_drawer()
+            self.assertTrue(chat._drawer_open)
+            self.assertTrue(chat.chat_frame.isVisible())
+
+            # Test Esc dismissal while open
             chat._drawer_anim.stop()
-            chat.chat_frame.show()
             chat.eventFilter(chat.chat_frame, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+            self.assertFalse(chat._drawer_open)
             self.assertIsNotNone(chat._drawer_anim)
         finally:
             chat.shutdown()

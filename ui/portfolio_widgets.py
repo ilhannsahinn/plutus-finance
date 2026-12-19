@@ -429,7 +429,7 @@ class ObsidianToggleSwitch(QWidget):
         self.setFocusPolicy(Qt.TabFocus)
 
         self._anim = QPropertyAnimation(self, b"thumbOffset", self)
-        self._anim.setDuration(160)
+        self._anim.setDuration(150)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
     def _get_offset(self) -> float:
@@ -1957,6 +1957,10 @@ class AIStatusToast(QWidget):
         self._anim_timer.setInterval(24)  # ~42 FPS smooth low-CPU spin & shimmer
         self._anim_timer.timeout.connect(self._on_frame)
 
+        self._auto_hide_timer = QTimer(self)
+        self._auto_hide_timer.setSingleShot(True)
+        self._auto_hide_timer.timeout.connect(self._slide_out)
+
         self._parent.installEventFilter(self)
 
     def eventFilter(self, obj, event):
@@ -1995,18 +1999,23 @@ class AIStatusToast(QWidget):
         end_pos = self._target_pos()
         start_pos = QPoint(end_pos.x(), end_pos.y() - 28)
 
+        self._auto_hide_timer.stop()
         if self._slide_anim:
             self._slide_anim.stop()
 
-        self.move(start_pos)
-        self.show()
+        if self.isVisible():
+            cur_start = self.pos()
+        else:
+            self.move(start_pos)
+            cur_start = start_pos
+            self.show()
         self.raise_()
         self._anim_timer.start()
 
         anim = QPropertyAnimation(self, b"pos", self)
-        anim.setDuration(230)
+        anim.setDuration(220)
         anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.setStartValue(start_pos)
+        anim.setStartValue(cur_start)
         anim.setEndValue(end_pos)
         self._slide_anim = anim
         anim.start()
@@ -2033,28 +2042,34 @@ class AIStatusToast(QWidget):
         self.btn_cancel.setVisible(False)
         self._anim_timer.stop()
         self.update()
-        QTimer.singleShot(520, self._slide_out)
+        self._auto_hide_timer.start(520)
 
     def cancel_and_hide(self):
         if sip.isdeleted(self):
             return
         self._state = "idle"
         self._anim_timer.stop()
+        self._auto_hide_timer.stop()
         self._slide_out()
 
     def _slide_out(self):
         if sip.isdeleted(self) or not self.isVisible():
             return
+        self._auto_hide_timer.stop()
         cur = self.pos()
         end = QPoint(cur.x(), cur.y() - 26)
         if self._slide_anim:
             self._slide_anim.stop()
         anim = QPropertyAnimation(self, b"pos", self)
-        anim.setDuration(190)
+        anim.setDuration(180)
         anim.setEasingCurve(QEasingCurve.OutCubic)
         anim.setStartValue(cur)
         anim.setEndValue(end)
-        anim.finished.connect(self.hide)
+        anim.finished.connect(
+            lambda: self.hide()
+            if (not sip.isdeleted(self) and self._state != "running")
+            else None
+        )
         self._slide_anim = anim
         anim.start()
 
@@ -2069,6 +2084,8 @@ class AIStatusToast(QWidget):
         self.update()
 
     def shutdown(self):
+        if hasattr(self, "_auto_hide_timer"):
+            self._auto_hide_timer.stop()
         if hasattr(self, "_anim_timer"):
             self._anim_timer.stop()
         if self._slide_anim:

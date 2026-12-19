@@ -24,6 +24,7 @@ from PyQt5.QtCore import (
     Qt,
     QTimer,
     QVariantAnimation,
+    pyqtProperty,
     pyqtSignal,
 )
 from PyQt5.QtGui import (
@@ -669,6 +670,77 @@ class _AuthInputRow(QFrame):
         return super().eventFilter(obj, event)
 
 
+class _SlideIndicatorPill(QPushButton):
+    """Fixed-footprint slide indicator pill animating painted width only (zero layout shift)."""
+
+    def __init__(self, active: bool = False, parent=None):
+        super().__init__(parent)
+        self._active = bool(active)
+        self._hovered = False
+        self._pill_width = 36.0 if self._active else 16.0
+        self.setFixedSize(40, 12)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setStyleSheet(
+            "QPushButton { background: transparent; border: none; border-radius: 4px; } "
+            "QPushButton:focus { border: 1px solid #38BDF8; outline: none; }"
+        )
+        self._width_anim = QPropertyAnimation(self, b"pillWidth", self)
+        self._width_anim.setDuration(150)
+        self._width_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def _get_pill_width(self) -> float:
+        return self._pill_width
+
+    def _set_pill_width(self, val: float):
+        self._pill_width = float(val)
+        self.update()
+
+    pillWidth = pyqtProperty(float, fget=_get_pill_width, fset=_set_pill_width)
+
+    def set_active(self, active: bool, animate: bool = True):
+        self._active = bool(active)
+        target_w = 36.0 if self._active else 16.0
+        self._width_anim.stop()
+        if animate:
+            self._width_anim.setStartValue(self._pill_width)
+            self._width_anim.setEndValue(target_w)
+            self._width_anim.start()
+        else:
+            self._pill_width = target_w
+            self.update()
+
+    def stop_animation(self):
+        self._width_anim.stop()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        bar_h = 4.0
+        bar_w = max(8.0, min(float(self.width()), self._pill_width))
+        x = (self.width() - bar_w) / 2.0
+        y = (self.height() - bar_h) / 2.0
+        if self._active:
+            clr = QColor("#F8FAFC")
+        elif self._hovered:
+            clr = QColor(255, 255, 255, 140)
+        else:
+            clr = QColor(255, 255, 255, 76)
+        p.setPen(Qt.NoPen)
+        p.setBrush(clr)
+        p.drawRoundedRect(QRectF(x, y, bar_w, bar_h), 2.0, 2.0)
+
+
 class _LoginShowcasePanel(QWidget):
     """
     Left-side rounded atmospheric showcase panel with crossfading bespoke Plutus visuals,
@@ -706,7 +778,6 @@ class _LoginShowcasePanel(QWidget):
         self._hovered = False
         self._pixmaps: list = []
         self._fade_anim = None
-        self._pill_anims: list = []
 
         self._load_pixmaps()
         self._build_overlay_ui()
@@ -781,17 +852,13 @@ class _LoginShowcasePanel(QWidget):
         lay.addWidget(self.lbl_caption)
         lay.addSpacing(20)
 
-        # 3-slide pill indicators
+        # 3-slide pill indicators (fixed-footprint, zero layout reflow)
         dots_row = QHBoxLayout()
-        dots_row.setSpacing(7)
+        dots_row.setSpacing(6)
         dots_row.addStretch()
         self._pill_buttons = []
         for idx in range(len(self.SLIDES)):
-            btn = QPushButton()
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setFocusPolicy(Qt.TabFocus)
-            btn.setFixedHeight(4)
-            btn.setFixedWidth(40 if idx == 0 else 18)
+            btn = _SlideIndicatorPill(active=(idx == 0), parent=self)
             btn.clicked.connect(lambda _, i=idx: self.go_to_slide(i, user_triggered=True))
             self._pill_buttons.append(btn)
             dots_row.addWidget(btn)
@@ -801,34 +868,8 @@ class _LoginShowcasePanel(QWidget):
         self._sync_pill_styles(animate=False)
 
     def _sync_pill_styles(self, animate: bool = True):
-        self._pill_anims.clear()
         for idx, btn in enumerate(self._pill_buttons):
-            active = idx == self._current_idx
-            btn.setStyleSheet(
-                "QPushButton { background: #F8FAFC; border: none; border-radius: 2px; }"
-                if active
-                else "QPushButton { background: rgba(255, 255, 255, 0.30); border: none; border-radius: 2px; } "
-                     "QPushButton:hover { background: rgba(255, 255, 255, 0.55); }"
-            )
-            target_w = 40 if active else 18
-            if animate:
-                anim_min = QPropertyAnimation(btn, b"minimumWidth", self)
-                anim_min.setDuration(240)
-                anim_min.setEasingCurve(QEasingCurve.OutCubic)
-                anim_min.setStartValue(btn.width())
-                anim_min.setEndValue(target_w)
-
-                anim_max = QPropertyAnimation(btn, b"maximumWidth", self)
-                anim_max.setDuration(240)
-                anim_max.setEasingCurve(QEasingCurve.OutCubic)
-                anim_max.setStartValue(btn.width())
-                anim_max.setEndValue(target_w)
-
-                anim_min.start()
-                anim_max.start()
-                self._pill_anims.extend((anim_min, anim_max))
-            else:
-                btn.setFixedWidth(target_w)
+            btn.set_active(idx == self._current_idx, animate=animate)
 
     def go_to_slide(self, idx: int, user_triggered: bool = False):
         if sip.isdeleted(self):
@@ -851,7 +892,7 @@ class _LoginShowcasePanel(QWidget):
         if self._fade_anim is not None:
             self._fade_anim.stop()
         anim = QVariantAnimation(self)
-        anim.setDuration(420)
+        anim.setDuration(240)
         anim.setEasingCurve(QEasingCurve.OutCubic)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
@@ -883,6 +924,8 @@ class _LoginShowcasePanel(QWidget):
             self._auto_timer.stop()
         if self._fade_anim is not None:
             self._fade_anim.stop()
+        for btn in getattr(self, "_pill_buttons", ()):
+            btn.stop_animation()
 
     def _draw_cover_pixmap(self, painter: QPainter, pm: QPixmap, rect: QRectF):
         tw, th = rect.width(), rect.height()
@@ -1030,6 +1073,7 @@ class LoginDialog(FramelessDialogBase):
         self.result_user_id = 0
         self._intro_played = False
         self._shake_anim = None
+        self._shake_origin = None
         self._profile_buttons: dict = {}
         self._all_profiles: list = []
 
@@ -1146,7 +1190,7 @@ class LoginDialog(FramelessDialogBase):
             self._intro_played = True
             self.setWindowOpacity(0.0)
             self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
-            self._fade_anim.setDuration(240)
+            self._fade_anim.setDuration(220)
             self._fade_anim.setEasingCurve(QEasingCurve.OutCubic)
             self._fade_anim.setStartValue(0.0)
             self._fade_anim.setEndValue(1.0)
@@ -1616,11 +1660,14 @@ class LoginDialog(FramelessDialogBase):
             self._shake()
 
     def _shake(self):
-        if self._shake_anim is not None:
+        if self._shake_anim is not None and self._shake_anim.state() == QPropertyAnimation.Running:
             self._shake_anim.stop()
-        orig = self.pos()
+            orig = self._shake_origin if self._shake_origin is not None else self.pos()
+        else:
+            orig = self.pos()
+            self._shake_origin = orig
         anim = QPropertyAnimation(self, b"pos", self)
-        anim.setDuration(260)
+        anim.setDuration(220)
         anim.setEasingCurve(QEasingCurve.OutCubic)
         dx = 7
         anim.setKeyValueAt(0.0, orig)
@@ -1628,6 +1675,12 @@ class LoginDialog(FramelessDialogBase):
         anim.setKeyValueAt(0.45, orig + QPoint(dx, 0))
         anim.setKeyValueAt(0.7, orig + QPoint(-dx // 2, 0))
         anim.setKeyValueAt(1.0, orig)
+
+        def _clear_origin(_a=anim):
+            if self._shake_anim is _a:
+                self._shake_origin = None
+
+        anim.finished.connect(_clear_origin)
         self._shake_anim = anim
         anim.start()
 
@@ -1910,7 +1963,7 @@ class PremiumSplashScreen(QWidget):
         if hasattr(self, "_timeline"):
             self._timeline.stop()
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade_anim.setDuration(320)
+        self._fade_anim.setDuration(240)
         self._fade_anim.setStartValue(self.windowOpacity())
         self._fade_anim.setEndValue(0.0)
         self._fade_anim.setEasingCurve(QEasingCurve.OutCubic)

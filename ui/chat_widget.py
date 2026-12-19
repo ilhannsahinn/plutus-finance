@@ -48,6 +48,7 @@ class AIChatWidget(QWidget):
         self._messages: list = []  # list of (role, html_body)
         self._is_thinking = False
         self._drawer_anim = None
+        self._drawer_open = False
 
         # Hide container itself; bubble and drawer float directly on parent_widget
         self.hide()
@@ -256,7 +257,7 @@ class AIChatWidget(QWidget):
     def eventFilter(self, obj, event):
         if obj is self._parent and event.type() in (QEvent.Resize, QEvent.Show):
             self.reposition()
-        elif event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape and self.chat_frame.isVisible():
+        elif event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape and self._drawer_open:
             self.toggle_drawer()
             return True
         return super().eventFilter(obj, event)
@@ -289,29 +290,36 @@ class AIChatWidget(QWidget):
         end_pos = QPoint(max(8, pw - fw - margin_x), max(48, ph - fh - bh - margin_y - 12))
         start_pos = QPoint(end_pos.x(), end_pos.y() + 26)
 
-        if self._drawer_anim and self._drawer_anim.state() == QPropertyAnimation.Running:
-            return
+        self._drawer_open = not self._drawer_open
+        if self._drawer_anim is not None:
+            self._drawer_anim.stop()
 
-        if not self.chat_frame.isVisible():
-            self.chat_frame.move(start_pos)
-            self.chat_frame.show()
+        if self._drawer_open:
+            if not self.chat_frame.isVisible():
+                self.chat_frame.move(start_pos)
+                self.chat_frame.show()
+            cur_pos = self.chat_frame.pos()
             self.chat_frame.raise_()
             self.btn_bubble.raise_()
             anim = QPropertyAnimation(self.chat_frame, b"pos", self)
             anim.setDuration(220)
             anim.setEasingCurve(QEasingCurve.OutCubic)
-            anim.setStartValue(start_pos)
+            anim.setStartValue(cur_pos)
             anim.setEndValue(end_pos)
             self._drawer_anim = anim
             anim.start()
             self.inp_chat.setFocus()
         else:
             anim = QPropertyAnimation(self.chat_frame, b"pos", self)
-            anim.setDuration(180)
+            anim.setDuration(170)
             anim.setEasingCurve(QEasingCurve.OutCubic)
             anim.setStartValue(self.chat_frame.pos())
             anim.setEndValue(start_pos)
-            anim.finished.connect(self.chat_frame.hide)
+            anim.finished.connect(
+                lambda: self.chat_frame.hide()
+                if (not sip.isdeleted(self.chat_frame) and not self._drawer_open)
+                else None
+            )
             self._drawer_anim = anim
             anim.start()
 
