@@ -8,6 +8,7 @@ import base64
 import hashlib
 import mimetypes
 import os
+import re
 import threading
 import time
 import requests
@@ -18,13 +19,70 @@ _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict = {}  # key_hash -> (expires_at, [model_names])
 _MODEL_CACHE_TTL_SEC = 1800  # 30 minutes
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap
+_MAX_FALLBACK_ATTEMPTS = 6
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,79}$")
+_VERSION_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?", re.IGNORECASE)
+_EXCLUDED_MODEL_SUBSTRINGS = (
+    "embedding",
+    "aqa",
+    "imagen",
+    "image",
+    "veo",
+    "tts",
+    "audio",
+    "transcribe",
+    "nano-banana",
+    "customtools",
+    "robotics",
+    "computer-use",
+    "deep-research",
+    "vision",
+)
 
-_PREFERRED_MODELS = [
+# Offline-only fallback when ListModels is unreachable
+_FALLBACK_MODELS = (
     "models/gemini-2.5-flash",
+    "models/gemini-2.5-pro",
     "models/gemini-2.0-flash",
-    "models/gemini-1.5-flash",
-    "models/gemini-1.5-pro",
-]
+)
+
+
+def _normalize_model_id(raw: str) -> str:
+    """Normalizes and validates a Gemini model ID (strips optional 'models/' prefix)."""
+    clean = str(raw or "").strip()
+    if clean.startswith("models/"):
+        clean = clean[7:].strip()
+    if not clean or not _SAFE_MODEL_ID_RE.fullmatch(clean):
+        return ""
+    return clean
+
+
+def _is_supported_chat_model(name: str, methods: list) -> bool:
+    """Filters /v1beta/models entries to general-purpose generateContent Gemini models."""
+    if not name or "generateContent" not in (methods or []):
+        return False
+    lname = name.lower()
+    if "gemini" not in lname:
+        return False
+    return not any(bad in lname for bad in _EXCLUDED_MODEL_SUBSTRINGS)
+
+
+def _model_rank_key(model_path: str) -> tuple:
+    """Sorts newest major/minor Gemini versions first, preferring stable non-lite Flash for auto."""
+    short = str(model_path or "").replace("models/", "").lower()
+    m = _VERSION_RE.search(short)
+    major = int(m.group(1)) if m else 0
+    minor = int(m.group(2)) if (m and m.group(2) is not None) else 0
+    is_lite = 1 if ("lite" in short or "8b" in short) else 0
+    is_unstable = 1 if any(tag in short for tag in ("exp", "preview", "alpha", "beta", "latest")) else 0
+    is_dated_snapshot = 1 if re.search(r"-\d{3,}$|-\d{2}-\d{2}", short) else 0
+    if "flash" in short:
+        tier_rank = 0
+    elif "pro" in short:
+        tier_rank = 1
+    else:
+        tier_rank = 2
+    return (-major, -minor, is_lite, is_unstable, is_dated_snapshot, tier_rank, short)
 
 
 class GeminiClient:
@@ -40,19 +98,22 @@ class GeminiClient:
         k = (api_key or "").strip()
         return bool(k) and k != "YOUR_TOKEN"
 
-    def _discover_models(self, api_key: str) -> tuple:
+    def _discover_models(self, api_key: str, force_refresh: bool = False) -> tuple:
         """
         Returns (models_list, auth_error_or_none) using a 30-minute TTL cache keyed by key SHA-256.
         Uses x-goog-api-key header so secrets never appear in URLs or tracebacks.
+        Preserves the full ranked list returned by /v1beta/models (no 4-model truncation).
         """
         key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
         now = time.monotonic()
-        with _MODEL_CACHE_LOCK:
-            cached = _MODEL_CACHE.get(key_hash)
-            if cached and cached[0] > now:
-                return list(cached[1]), None
+        if not force_refresh:
+            with _MODEL_CACHE_LOCK:
+                cached = _MODEL_CACHE.get(key_hash)
+                if cached and cached[0] > now:
+                    return list(cached[1]), None
 
         dynamic_models = []
+        seen = set()
         try:
             resp = requests.get(
                 f"{self.BASE_URL}/models",
@@ -61,16 +122,15 @@ class GeminiClient:
             )
             if resp.status_code == 200:
                 for m in resp.json().get("models", []):
-                    name = m.get("name", "")
+                    name = str(m.get("name", "") or "").strip()
                     methods = m.get("supportedGenerationMethods", [])
-                    lname = name.lower()
-                    if (
-                        "generateContent" in methods
-                        and "gemini" in lname
-                        and "embedding" not in lname
-                        and "vision" not in lname
-                    ):
-                        dynamic_models.append(name)
+                    if _is_supported_chat_model(name, methods):
+                        clean_id = _normalize_model_id(name)
+                        if clean_id:
+                            full_path = f"models/{clean_id}"
+                            if full_path not in seen:
+                                seen.add(full_path)
+                                dynamic_models.append(full_path)
             elif resp.status_code in (400, 401):
                 return [], (
                     "Geçersiz Gemini API Anahtarı.\n\n"
@@ -83,22 +143,27 @@ class GeminiClient:
                 return [], "API anahtarınızın bu servise erişim yetkisi yok (HTTP 403)."
             elif resp.status_code == 429:
                 return [], "Gemini API istek limiti (HTTP 429) aşıldı. Lütfen biraz bekleyip tekrar deneyin."
+            else:
+                self.logger.error(f"ListModels unexpected status: HTTP {resp.status_code}")
         except requests.RequestException as e:
-            self.logger.error(f"ListModels request error: {e}")
+            self.logger.error(f"ListModels request error: {type(e).__name__}")
 
-        ordered = []
-        for pm in _PREFERRED_MODELS:
-            if pm in dynamic_models or not dynamic_models:
-                ordered.append(pm)
-        for dm in dynamic_models:
-            if dm not in ordered:
-                ordered.append(dm)
-
-        result_models = ordered[:4] if ordered else list(_PREFERRED_MODELS)
         if dynamic_models:
+            ranked = sorted(dynamic_models, key=_model_rank_key)
             with _MODEL_CACHE_LOCK:
-                _MODEL_CACHE[key_hash] = (now + _MODEL_CACHE_TTL_SEC, list(result_models))
-        return result_models, None
+                _MODEL_CACHE[key_hash] = (now + _MODEL_CACHE_TTL_SEC, list(ranked))
+            return ranked, None
+        return list(_FALLBACK_MODELS), None
+
+    def list_available_models(self, api_key: str, force_refresh: bool = False) -> tuple:
+        """Returns (short_model_ids, error_or_none) ranked newest-first for UI selection."""
+        clean = (api_key or "").strip()
+        if not self._is_valid_key(clean):
+            return [], "Geçerli bir Gemini API anahtarı girilmedi."
+        models, err = self._discover_models(clean, force_refresh=force_refresh)
+        if err:
+            return [], err
+        return [m.replace("models/", "") for m in models], None
 
     @staticmethod
     def _extract_candidate_text(rjson: dict):
@@ -112,15 +177,30 @@ class GeminiClient:
         return "\n".join(texts).strip() if texts else None
 
     @staticmethod
-    def _order_models_for_tier(models: list, model_tier: str = "flash") -> list:
-        base = list(models or _PREFERRED_MODELS)
-        if (model_tier or "flash").lower() == "pro":
+    def _order_models_for_tier(models: list, model_tier: str = "auto") -> list:
+        """
+        Orders live-discovered models for 'auto' (newest-first), legacy 'flash'/'pro',
+        or an explicit validated model ID, returning a bounded fallback chain.
+        """
+        base = list(models or _FALLBACK_MODELS)
+        raw = str(model_tier or "auto").strip()
+        lower = raw.lower()
+        if lower in ("", "auto"):
+            return base[:_MAX_FALLBACK_ATTEMPTS]
+        if lower == "pro":
             pro_first = [m for m in base if "pro" in m.lower()]
             rest = [m for m in base if m not in pro_first]
-            if not pro_first:
-                pro_first = ["models/gemini-2.5-pro", "models/gemini-1.5-pro"]
-            return (pro_first + rest)[:4]
-        return base[:4]
+            return (pro_first + rest)[:_MAX_FALLBACK_ATTEMPTS]
+        if lower == "flash":
+            flash_first = [m for m in base if "flash" in m.lower()]
+            rest = [m for m in base if m not in flash_first]
+            return (flash_first + rest)[:_MAX_FALLBACK_ATTEMPTS]
+        clean_id = _normalize_model_id(raw)
+        if clean_id:
+            target = f"models/{clean_id}"
+            rest = [m for m in base if m != target]
+            return ([target] + rest)[:_MAX_FALLBACK_ATTEMPTS]
+        return base[:_MAX_FALLBACK_ATTEMPTS]
 
     def test_connection(self, api_key: str) -> tuple:
         """
@@ -130,52 +210,13 @@ class GeminiClient:
         clean = (api_key or "").strip()
         if not self._is_valid_key(clean):
             return False, "Geçerli bir Gemini API anahtarı girilmedi."
-        try:
-            resp = requests.get(
-                f"{self.BASE_URL}/models",
-                headers={"x-goog-api-key": clean},
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                avail = []
-                for m in resp.json().get("models", []):
-                    name = m.get("name", "")
-                    methods = m.get("supportedGenerationMethods", [])
-                    lname = name.lower()
-                    if (
-                        "generateContent" in methods
-                        and "gemini" in lname
-                        and "embedding" not in lname
-                        and "vision" not in lname
-                    ):
-                        avail.append(name)
-                ordered = []
-                for pm in _PREFERRED_MODELS:
-                    if pm in avail:
-                        ordered.append(pm)
-                for dm in avail:
-                    if dm not in ordered:
-                        ordered.append(dm)
-                final_models = ordered[:4] if ordered else list(_PREFERRED_MODELS)
-                key_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
-                with _MODEL_CACHE_LOCK:
-                    _MODEL_CACHE[key_hash] = (time.monotonic() + _MODEL_CACHE_TTL_SEC, list(final_models))
-                active_short = final_models[0].replace("models/", "") if final_models else "gemini-2.5-flash"
-                return True, active_short
-            if resp.status_code in (400, 401):
-                return False, "Geçersiz Gemini API Anahtarı (HTTP 400/401)."
-            if resp.status_code == 403:
-                return False, "API anahtarının bu servise erişim yetkisi yok (HTTP 403)."
-            if resp.status_code == 429:
-                return False, "Gemini API istek limiti dolu (HTTP 429). Anahtar geçerli, lütfen biraz bekleyin."
-            return False, f"Gemini sunucu yanıtı: HTTP {resp.status_code}"
-        except requests.Timeout:
-            return False, "Gemini sunucusuna bağlanırken zaman aşımı oluştu."
-        except requests.RequestException as e:
-            self.logger.error(f"test_connection error: {type(e).__name__}")
-            return False, "İnternet bağlantısı kurulamadı. Lütfen ağ bağlantınızı kontrol edin."
+        models, err = self.list_available_models(clean, force_refresh=True)
+        if err:
+            return False, err
+        active_short = models[0] if models else "gemini-2.5-flash"
+        return True, active_short
 
-    def generate_content(self, api_key: str, payload: dict, timeout: int = 25, model_tier: str = "flash") -> tuple:
+    def generate_content(self, api_key: str, payload: dict, timeout: int = 25, model_tier: str = "auto") -> tuple:
         """
         Executes generateContent with bounded model fallback, header auth, and short-circuit on 401/403/429.
         Returns (success: bool, text_or_turkish_error: str).
@@ -245,7 +286,7 @@ class GeminiClient:
         ticker_data: dict,
         news: list,
         api_key: str,
-        model_tier: str = "flash",
+        model_tier: str = "auto",
         perspective: str = "balanced",
     ) -> str:
         """Produces a 5-line structured Turkish technical & news analysis strictly grounded in provided data."""
@@ -291,7 +332,7 @@ class GeminiClient:
         api_key: str,
         image_path: str = None,
         portfolio_context: str = None,
-        model_tier: str = "flash",
+        model_tier: str = "auto",
         perspective: str = "balanced",
     ) -> str:
         """Conversational Plutus AI assistant enforcing Zero-Hallucination & image size safety."""

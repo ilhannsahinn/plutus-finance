@@ -252,7 +252,7 @@ class AIChatWorker(QThread):
                 self.api_key,
                 self.image_path,
                 portfolio_context=self.portfolio_context,
-                model_tier=cfg.get("ai_model_tier", "flash"),
+                model_tier=cfg.get("ai_model_tier", "auto"),
                 perspective=cfg.get("ai_perspective", "balanced"),
             )
             if not self.isInterruptionRequested():
@@ -294,7 +294,7 @@ class AIAnalysisWorker(QThread):
                 self.ticker,
                 self.api_key,
                 progress_cb=self._on_stage,
-                model_tier=cfg.get("ai_model_tier", "flash"),
+                model_tier=cfg.get("ai_model_tier", "auto"),
                 perspective=cfg.get("ai_perspective", "balanced"),
             )
             if not self.isInterruptionRequested():
@@ -369,6 +369,33 @@ class ApiKeyTestWorker(QThread):
             _LOGGER.error(f"ApiKeyTestWorker error: {e}")
             if not self.isInterruptionRequested():
                 self.test_finished.emit(False, str(e))
+
+
+class GeminiModelsWorker(QThread):
+    """Fetches available generateContent Gemini models off the GUI thread (Rule 2)."""
+    models_ready = pyqtSignal(bool, list, str)
+
+    def __init__(self, engine, api_key: str, force_refresh: bool = False, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.api_key = (api_key or "").strip()
+        self.force_refresh = bool(force_refresh)
+
+    def run(self):
+        try:
+            if not self.engine:
+                self.models_ready.emit(False, [], "Finans motoru hazır değil.")
+                return
+            models, err = self.engine.list_gemini_models(self.api_key, force_refresh=self.force_refresh)
+            if not self.isInterruptionRequested():
+                if err:
+                    self.models_ready.emit(False, [], str(err))
+                else:
+                    self.models_ready.emit(True, list(models or []), "")
+        except Exception as e:
+            _LOGGER.error(f"GeminiModelsWorker error: {type(e).__name__}")
+            if not self.isInterruptionRequested():
+                self.models_ready.emit(False, [], str(e))
 
 
 class ChangePasswordWorker(QThread):

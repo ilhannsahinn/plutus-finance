@@ -5,7 +5,10 @@ Zero PyQt5 / yfinance / sqlite3 dependencies.
 """
 import json
 import os
+import re
 import shutil
+
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,79}$")
 
 from core.paths import (
     atomic_write_json,
@@ -74,7 +77,7 @@ DEFAULT_USER_SETTINGS = {
     "default_sort": "weight_desc",      # "weight_desc" | "pl_desc" | "pl_pct_desc" | "daily_desc" | "alpha_asc"
     "row_density": "standard",          # "standard" | "compact"
     "start_in_privacy_mode": False,
-    "ai_model_tier": "flash",           # "flash" | "pro"
+    "ai_model_tier": "auto",            # "auto" | validated Gemini model ID
     "ai_perspective": "balanced",       # "balanced" | "dividend" | "technical"
     "show_ai_bubble": True,
     "live_auto_start": True,
@@ -87,6 +90,18 @@ DEFAULT_USER_SETTINGS = {
     "export_dir": "",
     "auto_open_exports": True,
 }
+
+
+def _sanitize_ai_model_tier(value) -> str:
+    """Migrates legacy 'flash'/'pro' to 'auto' and validates explicit Gemini model IDs."""
+    raw = str(value or "").strip()
+    if raw.startswith("models/"):
+        raw = raw[7:].strip()
+    if raw.lower() in ("", "auto", "flash", "pro"):
+        return "auto"
+    if _SAFE_MODEL_ID_RE.fullmatch(raw):
+        return raw
+    return "auto"
 
 
 def _sanitize_settings(raw: dict) -> dict:
@@ -102,7 +117,7 @@ def _sanitize_settings(raw: dict) -> dict:
     merged["default_sort"] = raw.get("default_sort") if raw.get("default_sort") in valid_sorts else "weight_desc"
     merged["row_density"] = raw.get("row_density") if raw.get("row_density") in ("standard", "compact") else "standard"
     merged["start_in_privacy_mode"] = bool(raw.get("start_in_privacy_mode", False))
-    merged["ai_model_tier"] = raw.get("ai_model_tier") if raw.get("ai_model_tier") in ("flash", "pro") else "flash"
+    merged["ai_model_tier"] = _sanitize_ai_model_tier(raw.get("ai_model_tier"))
     merged["ai_perspective"] = (
         raw.get("ai_perspective") if raw.get("ai_perspective") in ("balanced", "dividend", "technical") else "balanced"
     )

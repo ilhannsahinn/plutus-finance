@@ -68,6 +68,7 @@ class TestSettingsPageAndSegmented(unittest.TestCase):
             patch("ui.settings_page.load_app_data", return_value={"portfolio": {}, "assets": {}, "favorites": [], "alerts": [], "settings": cfg}),
             patch("ui.settings_page.get_gemini_api_key", return_value=""),
             patch("ui.settings_page.CacheMaintenanceWorker", MagicMock()),
+            patch("ui.settings_page.GeminiModelsWorker", MagicMock()),
         ):
             page = SettingsPage(eng, wm)
             try:
@@ -79,6 +80,9 @@ class TestSettingsPageAndSegmented(unittest.TestCase):
                 for btn in (page.btn_hero_backup, page.btn_test_ai, *page._small_btns, *page._accent_btns, *page._link_buttons):
                     self.assertNotEqual(btn.focusPolicy(), Qt.NoFocus)
                     self.assertIn(":focus", btn.styleSheet())
+                self.assertNotEqual(page.btn_refresh_models.focusPolicy(), Qt.NoFocus)
+                self.assertNotEqual(page.combo_ai_model.focusPolicy(), Qt.NoFocus)
+                self.assertIn(":focus", page.combo_ai_model.styleSheet())
                 self.assertGreaterEqual(page.btn_test_ai.minimumWidth(), 108)
                 self.assertIn("border: 1px solid transparent;", page.seg_currency._buttons["USD"].styleSheet())
 

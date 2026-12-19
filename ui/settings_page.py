@@ -8,6 +8,7 @@ Implements Demo 1 ('Bento Kontrol Merkezi') accessed via the sidebar gear button
 - Strict Rule 11 compliance: zero OS QMessageBox/QInputDialog chrome; custom frameless dialogs only
 """
 from datetime import datetime
+import hashlib
 import os
 import subprocess
 import sys
@@ -68,6 +69,7 @@ from ui.workers import (
     BackupRestoreWorker,
     CacheMaintenanceWorker,
     ChangePasswordWorker,
+    GeminiModelsWorker,
     HistoryRepairWorker,
     WorkerManager,
 )
@@ -422,6 +424,8 @@ class SettingsPage(QWidget):
         self._switches: list = []
         self._user_data_bytes: int = 0
         self._cache_bytes: int = 0
+        self._loaded_models_key_hash: str = ""
+        self._available_ai_models: list = []
 
         self._build_ui()
         self.refresh_from_disk()
@@ -605,10 +609,36 @@ class SettingsPage(QWidget):
         kb_lay.addWidget(btn_chg_k)
         lay.addWidget(key_box)
 
-        self.seg_ai_model = SegmentedControl([("flash", "2.5 Flash"), ("pro", "Pro")], "flash")
-        self._seg_controls.append(self.seg_ai_model)
-        self.seg_ai_model.value_changed.connect(lambda v: update_user_settings({"ai_model_tier": v}))
-        self._add_setting_row(lay, "Tercih Edilen Model", "Hız veya derin analiz seçimi", self.seg_ai_model)
+        model_ctrl = QWidget()
+        model_ctrl.setStyleSheet("background: transparent;")
+        mc_lay = QHBoxLayout(model_ctrl)
+        mc_lay.setContentsMargins(0, 0, 0, 0)
+        mc_lay.setSpacing(6)
+
+        self.combo_ai_model = QComboBox(model_ctrl)
+        self.combo_ai_model.setFixedHeight(28)
+        self.combo_ai_model.setMinimumWidth(168)
+        self.combo_ai_model.setMaximumWidth(215)
+        self.combo_ai_model.setFocusPolicy(Qt.TabFocus)
+        self.combo_ai_model.addItem("Otomatik (En Yeni)", "auto")
+        apply_combo_view(self.combo_ai_model)
+        self.combo_ai_model.currentIndexChanged.connect(self._on_ai_model_changed)
+
+        self.btn_refresh_models = VectorIconButton(
+            "refresh",
+            "Mevcut Gemini modellerini yenile",
+            28,
+            "#94A3B8",
+            "#38BDF8",
+            "rgba(56, 189, 248, 0.14)",
+            border_color="rgba(255, 255, 255, 0.10)",
+            parent=model_ctrl,
+        )
+        self.btn_refresh_models.clicked.connect(lambda: self._refresh_ai_models(force=True))
+
+        mc_lay.addWidget(self.combo_ai_model)
+        mc_lay.addWidget(self.btn_refresh_models)
+        self._add_setting_row(lay, "Tercih Edilen Model", "Otomatik en yeni veya canlı liste", model_ctrl)
 
         self.seg_ai_persp = SegmentedControl(
             [("balanced", "Dengeli"), ("dividend", "Temettü"), ("technical", "Teknik")], "balanced"
@@ -811,7 +841,9 @@ class SettingsPage(QWidget):
         self.lbl_masked_key.setText(_mask_api_key(api_key))
         self._update_ai_status_badge(bool(api_key))
 
-        self.seg_ai_model.set_value(cfg.get("ai_model_tier", "flash"), emit_signal=False)
+        self._set_combo_ai_model_value(cfg.get("ai_model_tier", "auto"))
+        if api_key:
+            self._refresh_ai_models(force=False)
         self.seg_ai_persp.set_value(cfg.get("ai_perspective", "balanced"), emit_signal=False)
         self.sw_ai_bubble.setChecked(bool(cfg.get("show_ai_bubble", True)), emit_signal=False)
 
@@ -986,12 +1018,17 @@ class SettingsPage(QWidget):
             f"color: {t['text_primary']}; font-size: 11.5px; font-weight: 600; background: transparent; border: none;"
         )
 
-        self.combo_sort.setStyleSheet(
+        combo_qss = (
             f"QComboBox {{ background: {t['ghost_bg']}; color: {t['text_primary']}; border: 1px solid {t['border_strong']}; "
             "border-radius: 7px; padding: 2px 10px; font-size: 11px; font-weight: 700; min-width: 110px; } "
-            f"QComboBox:hover {{ border-color: {t['accent_cyan']}; }}"
+            f"QComboBox:hover {{ border-color: {t['accent_cyan']}; }} "
+            f"QComboBox:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
+        self.combo_sort.setStyleSheet(combo_qss)
         apply_combo_view(self.combo_sort)
+        self.combo_ai_model.setStyleSheet(combo_qss)
+        apply_combo_view(self.combo_ai_model)
+        self.btn_refresh_models.update()
 
         for seg in self._seg_controls:
             seg.apply_theme()
@@ -1069,6 +1106,62 @@ class SettingsPage(QWidget):
             save_gemini_api_key(key)
             self.lbl_masked_key.setText(_mask_api_key(key))
             self._update_ai_status_badge(bool(key))
+            self._loaded_models_key_hash = ""
+            if key:
+                self._refresh_ai_models(force=True)
+            else:
+                self._available_ai_models = []
+                self._rebuild_ai_model_combo([])
+
+    def _set_combo_ai_model_value(self, value: str):
+        target = str(value or "auto").strip() or "auto"
+        self.combo_ai_model.blockSignals(True)
+        idx = self.combo_ai_model.findData(target)
+        if idx < 0 and target != "auto":
+            self.combo_ai_model.addItem(target, target)
+            idx = self.combo_ai_model.findData(target)
+        self.combo_ai_model.setCurrentIndex(max(0, idx))
+        self.combo_ai_model.blockSignals(False)
+
+    def _rebuild_ai_model_combo(self, models: list):
+        saved = get_user_settings().get("ai_model_tier", "auto")
+        self.combo_ai_model.blockSignals(True)
+        self.combo_ai_model.clear()
+        self.combo_ai_model.addItem("Otomatik (En Yeni)", "auto")
+        for mid in models or []:
+            self.combo_ai_model.addItem(str(mid), str(mid))
+        self.combo_ai_model.blockSignals(False)
+        self._set_combo_ai_model_value(saved)
+
+    def _on_ai_model_changed(self):
+        val = str(self.combo_ai_model.currentData() or "auto").strip() or "auto"
+        update_user_settings({"ai_model_tier": val})
+
+    def _refresh_ai_models(self, force: bool = False):
+        api_key = get_gemini_api_key()
+        if not api_key or not self.engine:
+            return
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        if not force and self._loaded_models_key_hash == key_hash and self._available_ai_models:
+            return
+        if self.worker_manager.has_running(GeminiModelsWorker):
+            return
+        self.btn_refresh_models.setEnabled(False)
+        w = GeminiModelsWorker(self.engine, api_key, force_refresh=force, parent=self)
+        w.models_ready.connect(lambda ok, models, err, kh=key_hash: self._on_ai_models_loaded(ok, models, err, kh))
+        self.worker_manager.start(w)
+
+    def _on_ai_models_loaded(self, ok: bool, models: list, err: str, key_hash: str = ""):
+        if sip.isdeleted(self):
+            return
+        self.btn_refresh_models.setEnabled(True)
+        if ok and models:
+            self._loaded_models_key_hash = key_hash
+            self._available_ai_models = list(models)
+            self._rebuild_ai_model_combo(self._available_ai_models)
+            self._update_ai_status_badge(True, model_label=str(models[0]))
+        elif err:
+            self.btn_refresh_models.setToolTip(f"Model listesi yenilenemedi: {err}")
 
     def _test_api_key(self):
         api_key = get_gemini_api_key()
@@ -1095,6 +1188,7 @@ class SettingsPage(QWidget):
         self.btn_test_ai.setText("Test Et ✓" if ok else "Test Et")
         if ok:
             self._update_ai_status_badge(True, model_label=msg)
+            self._refresh_ai_models(force=False)
             PlutusMessageDialog.show_message(
                 self.window(),
                 "Bağlantı Başarılı",

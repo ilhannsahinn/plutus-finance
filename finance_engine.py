@@ -334,12 +334,15 @@ class FinanceEngine:
     def test_gemini_api_key(self, api_key: str) -> tuple:
         return self.ai.test_connection(api_key)
 
+    def list_gemini_models(self, api_key: str, force_refresh: bool = False) -> tuple:
+        return self.ai.list_available_models(api_key, force_refresh=force_refresh)
+
     def get_ai_recommendation_bundle(
         self,
         ticker: str,
         api_key: str,
         progress_cb=None,
-        model_tier: str = "flash",
+        model_tier: str = "auto",
         perspective: str = "balanced",
     ) -> dict:
         """Fetches live ticker metrics + recent news and returns both the structured AI report and raw metrics."""
@@ -361,7 +364,7 @@ class FinanceEngine:
         ticker: str,
         api_key: str,
         progress_cb=None,
-        model_tier: str = "flash",
+        model_tier: str = "auto",
         perspective: str = "balanced",
     ) -> str:
         return self.get_ai_recommendation_bundle(
@@ -374,7 +377,7 @@ class FinanceEngine:
         api_key: str,
         image_path: str = None,
         portfolio_context: str = None,
-        model_tier: str = "flash",
+        model_tier: str = "auto",
         perspective: str = "balanced",
     ) -> str:
         return self.ai.ask_assistant(
