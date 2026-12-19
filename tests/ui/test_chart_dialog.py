@@ -115,7 +115,8 @@ class TestChartDialog(unittest.TestCase):
             self.assertIsNotNone(dlg.last_chart_data)
             self.assertFalse(dlg.lbl_cost_badge.isHidden())
             self.assertTrue(os.path.exists(temp_path))
-            html_dark = open(temp_path, "r", encoding="utf-8").read()
+            with open(temp_path, "r", encoding="utf-8") as fh:
+                html_dark = fh.read()
             self.assertIn("#10B981", html_dark)
             self.assertIn("#EF4444", html_dark)
             self.assertIn("insertRule", html_dark)
@@ -127,7 +128,8 @@ class TestChartDialog(unittest.TestCase):
             self.assertIn("#FFFFFF", dlg._header.styleSheet())
             self.assertIn("#059669", dlg.lbl_price_summary.text())
             self.assertIn("#D97706", dlg.lbl_cost_badge.styleSheet())
-            html_light = open(temp_path, "r", encoding="utf-8").read()
+            with open(temp_path, "r", encoding="utf-8") as fh:
+                html_light = fh.read()
             self.assertIn("#059669", html_light)
             self.assertIn("#DC2626", html_light)
             self.assertIn("#F1F5F9", html_light)

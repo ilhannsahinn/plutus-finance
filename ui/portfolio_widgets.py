@@ -1472,7 +1472,7 @@ class StockLedgerRow(QFrame):
             tint = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
         else:
             tint = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
-        self.setStyleSheet(f"QFrame#StockLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
+        self.setStyleSheet(f"QFrame#StockLedgerRow {{ background: {tint}; border: none; border-left: 2px solid transparent; {self._border_bottom} }}")
         QTimer.singleShot(360, self._restore_style)
 
     def update_live_quote(
@@ -1712,7 +1712,7 @@ class FavoriteLedgerRow(QFrame):
                 tint = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
             else:
                 tint = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
-            self.setStyleSheet(f"QFrame#FavoriteLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
+            self.setStyleSheet(f"QFrame#FavoriteLedgerRow {{ background: {tint}; border: none; border-left: 2px solid transparent; {self._border_bottom} }}")
             QTimer.singleShot(360, self._restore_style)
 
     def enterEvent(self, event):
@@ -1881,7 +1881,7 @@ class AssetLedgerRow(QFrame):
                 tint = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
             else:
                 tint = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
-            self.setStyleSheet(f"QFrame#AssetLedgerRow {{ background: {tint}; border: none; {self._border_bottom} }}")
+            self.setStyleSheet(f"QFrame#AssetLedgerRow {{ background: {tint}; border: none; border-left: 2px solid transparent; {self._border_bottom} }}")
             QTimer.singleShot(360, self._restore_style)
 
     def enterEvent(self, event):

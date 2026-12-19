@@ -147,6 +147,14 @@ class TestMotionAndLayoutClarity(unittest.TestCase):
                 self.assertIn("border-left: 2px solid transparent;", row._hover_qss)
             self.assertIn("border-left: 2px solid ", stock._analyzing_qss)
             self.assertNotIn("border-left: 3px", stock._analyzing_qss)
+
+            # Live quote flash must also preserve 2px transparent left border (0px jitter)
+            stock.trigger_flash(1)
+            self.assertIn("border-left: 2px solid transparent;", stock.styleSheet())
+            fav.update_live_quote("76,00 TL", "+%2,00", True, flash_direction=1)
+            self.assertIn("border-left: 2px solid transparent;", fav.styleSheet())
+            asset.update_live_quote("10 Adet • 3.100,00 TL", "31.000,00 TL", flash_direction=-1)
+            self.assertIn("border-left: 2px solid transparent;", asset.styleSheet())
         finally:
             for row in (stock, fav, asset):
                 row.deleteLater()
