@@ -99,6 +99,7 @@ from ui.theme import (
     build_hero_card_qss,
     build_ledger_card_qss,
     build_main_window_qss,
+    build_pill_qss,
     build_primary_btn_qss,
     build_scrollarea_qss,
     build_scrollbar_qss,
@@ -670,7 +671,7 @@ class FinanceApp(QMainWindow):
         self._btn_div_cal = QPushButton("BIST100 Temettü Takvimi  →")
         self._btn_div_cal.setFixedHeight(36)
         self._btn_div_cal.setCursor(Qt.PointingHandCursor)
-        self._btn_div_cal.setFocusPolicy(Qt.NoFocus)
+        self._btn_div_cal.setFocusPolicy(Qt.TabFocus)
         self._btn_div_cal.clicked.connect(self.open_bist_calendar)
         dh_lay.addWidget(self._btn_div_cal, 0, Qt.AlignVCenter)
         lay.addWidget(hero)
@@ -725,17 +726,17 @@ class FinanceApp(QMainWindow):
         self.combo_fav_add.addItems(BIST100_TICKERS)
         apply_combo_view(self.combo_fav_add)
 
-        btn_fav_add = QPushButton("+  Ekle")
-        btn_fav_add.setFixedHeight(36)
-        btn_fav_add.setCursor(Qt.PointingHandCursor)
-        btn_fav_add.setFocusPolicy(Qt.NoFocus)
-        btn_fav_add.setStyleSheet(self._PRIMARY_CTA_QSS)
-        btn_fav_add.clicked.connect(self.add_manual_favorite)
+        self._btn_fav_add = QPushButton("+  Ekle")
+        self._btn_fav_add.setFixedHeight(36)
+        self._btn_fav_add.setCursor(Qt.PointingHandCursor)
+        self._btn_fav_add.setFocusPolicy(Qt.TabFocus)
+        self._btn_fav_add.setStyleSheet(build_primary_btn_qss())
+        self._btn_fav_add.clicked.connect(self.add_manual_favorite)
 
         hdr.addWidget(self._lbl_fav_hdr)
         hdr.addStretch()
         hdr.addWidget(self.combo_fav_add)
-        hdr.addWidget(btn_fav_add)
+        hdr.addWidget(self._btn_fav_add)
         lay.addLayout(hdr)
 
         self._fav_card = QFrame()
@@ -814,20 +815,20 @@ class FinanceApp(QMainWindow):
         self._btn_ocr_asset = QPushButton("Görselden Aktar")
         self._btn_ocr_asset.setFixedHeight(36)
         self._btn_ocr_asset.setCursor(Qt.PointingHandCursor)
-        self._btn_ocr_asset.setFocusPolicy(Qt.NoFocus)
+        self._btn_ocr_asset.setFocusPolicy(Qt.TabFocus)
         self._btn_ocr_asset.clicked.connect(self.open_screenshot_import)
 
-        btn_add_a = QPushButton("+  Varlık Ekle")
-        btn_add_a.setFixedHeight(36)
-        btn_add_a.setCursor(Qt.PointingHandCursor)
-        btn_add_a.setFocusPolicy(Qt.NoFocus)
-        btn_add_a.setStyleSheet(self._PRIMARY_CTA_QSS)
-        btn_add_a.clicked.connect(self.add_asset_ui)
+        self._btn_add_asset = QPushButton("+  Varlık Ekle")
+        self._btn_add_asset.setFixedHeight(36)
+        self._btn_add_asset.setCursor(Qt.PointingHandCursor)
+        self._btn_add_asset.setFocusPolicy(Qt.TabFocus)
+        self._btn_add_asset.setStyleSheet(build_primary_btn_qss())
+        self._btn_add_asset.clicked.connect(self.add_asset_ui)
 
         hdr.addWidget(self._lbl_asset_hdr)
         hdr.addStretch()
         hdr.addWidget(self._btn_ocr_asset)
-        hdr.addWidget(btn_add_a)
+        hdr.addWidget(self._btn_add_asset)
         lay.addLayout(hdr)
 
         self._asset_card = QFrame()
@@ -1050,13 +1051,14 @@ class FinanceApp(QMainWindow):
         for ph in (self._lbl_fav_hdr, self._lbl_news_hdr, self._lbl_asset_hdr, self._lbl_mkt_hdr, self._perf_hdr):
             ph.setStyleSheet(page_hdr_qss)
 
-        self.lbl_news_count.setStyleSheet(
-            f"background: rgba(56, 189, 248, 0.14); color: {t['accent_cyan']}; "
-            "border: 1px solid rgba(56, 189, 248, 0.30); border-radius: 999px; "
-            f"padding: 2px 10px; font-size: 11px; font-weight: 800; font-family: {MONO_FONT};"
-        )
+        self.lbl_news_count.setStyleSheet(build_pill_qss("cyan", rounded=True))
         self.inp_news_search.setStyleSheet(inp_qss)
         self._btn_ocr_asset.setStyleSheet(ghost_btn_qss)
+        if hasattr(self, "_btn_fav_add"):
+            self._btn_fav_add.setStyleSheet(build_primary_btn_qss())
+        if hasattr(self, "_btn_add_asset"):
+            self._btn_add_asset.setStyleSheet(build_primary_btn_qss())
+        self._sync_news_filter_styles()
 
         sec_qss = f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; background: transparent; border: none;"
         self._lbl_fx_sec.setStyleSheet(sec_qss)
@@ -1067,6 +1069,12 @@ class FinanceApp(QMainWindow):
         if hasattr(self, "chat_widget"):
             self.chat_widget.apply_theme()
         for row in self._stock_rows.values():
+            if hasattr(row, "apply_theme"):
+                row.apply_theme()
+        for row in self._fav_rows.values():
+            if hasattr(row, "apply_theme"):
+                row.apply_theme()
+        for row in self._asset_rows.values():
             if hasattr(row, "apply_theme"):
                 row.apply_theme()
 
@@ -1095,8 +1103,15 @@ class FinanceApp(QMainWindow):
         self._row_density = density if density in ("standard", "compact") else "standard"
         if self.last_portfolio_data:
             s = self.last_portfolio_data.get("summary", {})
+            m = self.last_portfolio_data.get("market", {})
             self.populate_portfolio(
                 self.last_portfolio_data.get("details", []), s.get("total_value", 0), is_live_refresh=False
+            )
+            self.populate_favorites(self.last_portfolio_data.get("favorites_details", []))
+            self.populate_assets(
+                self.last_portfolio_data.get("user_assets", {}),
+                m.get("Döviz", {}),
+                m.get("Madenler", {}),
             )
 
     def _on_live_auto_setting_changed(self, enabled: bool):
@@ -2003,6 +2018,7 @@ class FinanceApp(QMainWindow):
                 yield_pct=yld,
                 show_divider=(idx < last_idx),
                 parent=self.fav_inner,
+                compact=(self._row_density == "compact"),
             )
             row.chart_requested.connect(lambda t: ChartDialog(self.engine, t, self))
             row.ai_requested.connect(self.run_ai_analysis)
@@ -2039,6 +2055,7 @@ class FinanceApp(QMainWindow):
                 mapped_symbol=MARKET_TICKER_MAP.get(name),
                 show_divider=(idx < last_idx),
                 parent=self.asset_inner,
+                compact=(self._row_density == "compact"),
             )
             row.chart_requested.connect(self._open_market_chart)
             row.delete_requested.connect(self.delete_asset_item)
@@ -2167,13 +2184,15 @@ class FinanceApp(QMainWindow):
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
             f"stop:0 {'rgba(2, 132, 199, 0.16)' if light else 'rgba(56, 189, 248, 0.22)'}, "
             f"stop:1 {'rgba(124, 58, 237, 0.16)' if light else 'rgba(139, 92, 246, 0.22)'}); "
-            f"color: {t['text_primary']}; border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 7px; "
-            f"padding: 0 12px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }}"
+            f"color: {t['text_primary']}; border: 1px solid rgba(139, 92, 246, 0.45); border-radius: 6px; "
+            f"padding: 0 12px; font-size: 11px; font-weight: 800; font-family: {SANS_FONT}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         idle_qss = (
             f"QPushButton {{ background: {t['bg_surface']}; color: {t['text_secondary']}; border: 1px solid {t['border_strong']}; "
-            f"border-radius: 7px; padding: 0 12px; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; }} "
-            f"QPushButton:hover {{ color: {t['text_primary']}; border-color: {t['accent_cyan']}; }}"
+            f"border-radius: 6px; padding: 0 12px; font-size: 11px; font-weight: 600; font-family: {SANS_FONT}; }} "
+            f"QPushButton:hover {{ color: {t['text_primary']}; border-color: {t['accent_cyan']}; }} "
+            f"QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
         )
         for k, b in self._news_filter_btns.items():
             b.setStyleSheet(act_qss if k == self._news_filter else idle_qss)
@@ -2204,7 +2223,7 @@ class FinanceApp(QMainWindow):
             btn = QPushButton(label)
             btn.setFixedHeight(28)
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setFocusPolicy(Qt.TabFocus)
             btn.clicked.connect(lambda _, k=key: self._set_news_filter(k))
             self.news_filter_lay.insertWidget(idx, btn)
             self._news_filter_btns[key] = btn
