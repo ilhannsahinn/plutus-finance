@@ -227,6 +227,124 @@ def build_input_qss(mode: str = None) -> str:
     """
 
 
+def build_focus_ring_rule(mode: str = None, selector: str = "") -> str:
+    t = get_theme(mode)
+    prefix = selector if selector else ""
+    return f"{prefix}:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}"
+
+
+def build_hero_card_qss(mode: str = None, object_name: str = "HeroCard") -> str:
+    t = get_theme(mode)
+    return f"""
+    QFrame#{object_name} {{
+        background-color: {t['bg_surface']};
+        border: 1px solid {t['border_hairline']};
+        border-top: 1px solid {t['border_top_glow']};
+        border-radius: 14px;
+    }}
+    """
+
+
+def build_ledger_card_qss(mode: str = None, object_name: str = "LedgerCard") -> str:
+    t = get_theme(mode)
+    return f"""
+    QFrame#{object_name} {{
+        background-color: {t['bg_surface']};
+        border: 1px solid {t['border_hairline']};
+        border-radius: 14px;
+    }}
+    """
+
+
+def build_primary_btn_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    light = str(t.get("mode", "dark")) == "light"
+    hover_bg = "#0369A1" if light else "#0284C7"
+    pressed_bg = "#075985" if light else "#0369A1"
+    return f"""
+    QPushButton {{
+        background-color: {t['accent_blue']};
+        color: #FFFFFF;
+        border: 1px solid rgba(56, 189, 248, 0.55);
+        border-radius: 8px;
+        padding: 0 18px;
+        font-size: 12px;
+        font-weight: 800;
+        font-family: {SANS_FONT};
+    }}
+    QPushButton:hover {{
+        background-color: {hover_bg};
+        border-color: {t['accent_cyan']};
+    }}
+    QPushButton:pressed {{
+        background-color: {pressed_bg};
+    }}
+    QPushButton:focus {{
+        border: 1.5px solid {t['accent_cyan']};
+        outline: none;
+    }}
+    QPushButton:disabled {{
+        background-color: {t['bg_elevated']};
+        color: {t['text_muted']};
+        border-color: {t['border_hairline']};
+    }}
+    """
+
+
+def build_search_trigger_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    return f"""
+    QPushButton {{
+        background-color: {t['bg_input']};
+        border: 1px solid {t['border_strong']};
+        border-radius: 8px;
+    }}
+    QPushButton:hover {{
+        background-color: {t['bg_elevated']};
+        border-color: {t['accent_cyan']};
+    }}
+    QPushButton:focus {{
+        border: 1.5px solid {t['accent_cyan']};
+        outline: none;
+    }}
+    """
+
+
+def build_pill_qss(semantic: str = "neutral", mode: str = None, rounded: bool = False) -> str:
+    t = get_theme(mode)
+    light = str(t.get("mode", "dark")) == "light"
+    radius = "999px" if rounded else "6px"
+    sem = str(semantic or "neutral").lower()
+    if sem == "positive":
+        fg = t["accent_emerald"]
+        bg = "rgba(5, 150, 105, 0.12)" if light else "rgba(16, 185, 129, 0.12)"
+        bd = "none"
+    elif sem == "negative":
+        fg = t["accent_crimson"]
+        bg = "rgba(220, 38, 38, 0.12)" if light else "rgba(239, 68, 68, 0.12)"
+        bd = "none"
+    elif sem == "violet":
+        fg = t["accent_violet"]
+        bg = "rgba(124, 58, 237, 0.12)" if light else "rgba(139, 92, 246, 0.16)"
+        bd = "1px solid rgba(124, 58, 237, 0.35)" if light else "1px solid rgba(139, 92, 246, 0.45)"
+    elif sem == "cyan":
+        fg = t["accent_cyan"]
+        bg = "rgba(2, 132, 199, 0.12)" if light else "rgba(56, 189, 248, 0.14)"
+        bd = "1px solid rgba(2, 132, 199, 0.30)" if light else "1px solid rgba(56, 189, 248, 0.30)"
+    elif sem == "gold":
+        fg = t["accent_gold"]
+        bg = "rgba(217, 119, 6, 0.12)" if light else "rgba(251, 191, 36, 0.12)"
+        bd = "1px solid rgba(217, 119, 6, 0.30)" if light else "1px solid rgba(251, 191, 36, 0.30)"
+    else:
+        fg = t["text_secondary"]
+        bg = t["ghost_bg"]
+        bd = f"1px solid {t['border_strong']}"
+    return (
+        f"color: {fg}; background: {bg}; border: {bd}; border-radius: {radius}; "
+        f"padding: 1px 8px; font-size: 10px; font-weight: 700; font-family: {MONO_FONT};"
+    )
+
+
 def build_ghost_btn_qss(mode: str = None) -> str:
     t = get_theme(mode)
     return f"""
@@ -235,14 +353,24 @@ def build_ghost_btn_qss(mode: str = None) -> str:
         color: {t['ghost_fg']};
         border: 1px solid {t['border_strong']};
         border-radius: 8px;
-        padding: 7px 14px;
+        padding: 0 14px;
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 600;
+        font-family: {SANS_FONT};
     }}
     QPushButton:hover {{
         color: {t['text_primary']};
         border-color: {t['accent_cyan']};
         background: {t['ghost_hover']};
+    }}
+    QPushButton:focus {{
+        border: 1.5px solid {t['accent_cyan']};
+        outline: none;
+    }}
+    QPushButton:disabled {{
+        color: {t['text_muted']};
+        background: {t['bg_elevated']};
+        border-color: {t['border_hairline']};
     }}
     """
 
