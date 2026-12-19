@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import time
+from urllib.parse import urlparse
 import webbrowser
 
 from PyQt5 import sip
@@ -184,6 +185,7 @@ class FinanceApp(QMainWindow):
         self._fav_rows: dict = {}
         self._asset_rows: dict = {}
         self._market_tile_labels: dict = {}
+        self._hero_pl_style_key = None
         self._previous_market_prices: dict = {}
         self._fx_spot_cache: dict = {}
         self._live_enabled: bool = bool(cfg.get("live_auto_start", True))
@@ -975,6 +977,8 @@ class FinanceApp(QMainWindow):
         self.lbl_total.setStyleSheet(
             f"color: {t['text_secondary']}; font-size: 12.5px; font-weight: 600; font-family: {SANS_FONT}; background: transparent; border: none;"
         )
+        if self._hero_pl_style_key is not None:
+            self._apply_hero_pl_style(self._hero_pl_style_key[0])
         self._curr_pill.setStyleSheet(
             f"QFrame {{ background: {t['bg_input']}; border: 1px solid {t['border_strong']}; border-radius: 8px; }}"
         )
@@ -1506,6 +1510,20 @@ class FinanceApp(QMainWindow):
         pw.quotes_ready.connect(lambda q: self._on_live_quotes_received(q, from_stream=False))
         self.worker_manager.start(pw)
 
+    def _apply_hero_pl_style(self, pl_pos: bool):
+        t = get_theme()
+        style_key = (bool(pl_pos), t["mode"])
+        if self._hero_pl_style_key == style_key:
+            return
+        self._hero_pl_style_key = style_key
+        light = is_light_mode()
+        pl_clr = t["accent_emerald"] if pl_pos else (t["accent_crimson"] if light else "#F87171")
+        pl_bg = "rgba(16, 185, 129, 0.12)" if pl_pos else "rgba(239, 68, 68, 0.12)"
+        self.lbl_hero_pl.setStyleSheet(
+            f"color: {pl_clr}; background: {pl_bg}; border-radius: 6px; padding: 2px 8px; "
+            f"font-size: 11px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
+        )
+
     def _on_live_quotes_received(self, quotes: dict, from_stream: bool = True):
         if not self._live_enabled or not quotes or not self.last_portfolio_data:
             return
@@ -1552,15 +1570,10 @@ class FinanceApp(QMainWindow):
         )
         if details:
             pl_pos = total_pl_dec >= Decimal("0")
-            pl_clr = t["accent_emerald"] if pl_pos else t["accent_crimson"]
-            pl_bg = "rgba(16, 185, 129, 0.12)" if pl_pos else "rgba(239, 68, 68, 0.12)"
             pct_str = f"+%{_format_tr_decimal(abs(total_pl_pct), 2)}" if pl_pos else f"-%{_format_tr_decimal(abs(total_pl_pct), 2)}"
             pl_money = self.format_currency(total_pl_dec, signed=True)
             self.lbl_hero_pl.setText(f"{pl_money}  ({pct_str})")
-            self.lbl_hero_pl.setStyleSheet(
-                f"color: {pl_clr}; background: {pl_bg}; border-radius: 6px; padding: 2px 8px; "
-                f"font-size: 11px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
-            )
+            self._apply_hero_pl_style(pl_pos)
             self.lbl_hero_pl.setVisible(True)
 
         # 2. Patch StockLedgerRow widgets in-place (zero rebuild, preserves hover/scroll!)
@@ -1718,16 +1731,11 @@ class FinanceApp(QMainWindow):
 
         if details:
             pl_pos = total_pl_dec >= Decimal("0")
-            pl_clr = t["accent_emerald"] if pl_pos else t["accent_crimson"]
-            pl_bg = "rgba(16, 185, 129, 0.12)" if pl_pos else "rgba(239, 68, 68, 0.12)"
             sign = "+" if pl_pos else ""
             pct_str = f"{sign}%{_format_tr_decimal(abs(total_pl_pct), 2)}" if pl_pos else f"-%{_format_tr_decimal(abs(total_pl_pct), 2)}"
             pl_money = self.format_currency(total_pl_dec, signed=True)
             self.lbl_hero_pl.setText(f"{pl_money}  ({pct_str})")
-            self.lbl_hero_pl.setStyleSheet(
-                f"color: {pl_clr}; background: {pl_bg}; border-radius: 6px; padding: 2px 8px; "
-                f"font-size: 11px; font-weight: 700; font-family: {MONO_FONT}; border: none;"
-            )
+            self._apply_hero_pl_style(pl_pos)
             self.lbl_hero_pl.setVisible(True)
         else:
             self.lbl_hero_pl.setVisible(False)
@@ -2152,8 +2160,12 @@ class FinanceApp(QMainWindow):
     @staticmethod
     def _open_news_url(url: str) -> None:
         """Opens verified http(s) news links safely and returns None (Qt void mousePressEvent safe)."""
-        if url and url.startswith(("http://", "https://")):
-            webbrowser.open(url)
+        clean = str(url or "").strip()
+        if not clean or any(ch in clean for ch in ("\r", "\n", "\x00")):
+            return
+        parsed = urlparse(clean)
+        if parsed.scheme in ("http", "https") and bool(parsed.netloc):
+            webbrowser.open(clean)
 
     @staticmethod
     def _format_news_age_tr(pub_ts) -> str:
@@ -2333,6 +2345,7 @@ class FinanceApp(QMainWindow):
             f"font-family: {SANS_FONT}; font-size: 9.5px; font-weight: 800; letter-spacing: 0.6px; border: none;"
         )
         f_meta = QLabel(f"{f_source}  •  {f_age}" if f_age else f_source)
+        f_meta.setTextFormat(Qt.PlainText)
         f_meta.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-weight: 600; background: transparent; border: none;")
         ft_row.addWidget(b_ft)
         ft_row.addWidget(b_tag)
@@ -2341,6 +2354,7 @@ class FinanceApp(QMainWindow):
         fl.addLayout(ft_row)
 
         f_head = QLabel(f_title)
+        f_head.setTextFormat(Qt.PlainText)
         f_head.setWordWrap(True)
         f_head.setStyleSheet(
             f"color: {t['text_primary']}; font-size: 14.5px; font-weight: 800; font-family: {SANS_FONT}; "
@@ -2412,6 +2426,7 @@ class FinanceApp(QMainWindow):
                 cl.addLayout(top)
 
                 lt = QLabel(title)
+                lt.setTextFormat(Qt.PlainText)
                 lt.setWordWrap(True)
                 lt.setStyleSheet(
                     f"color: {t['text_primary']}; font-size: 12.5px; font-weight: 700; font-family: {SANS_FONT}; "
@@ -2421,6 +2436,7 @@ class FinanceApp(QMainWindow):
 
                 bot = QHBoxLayout()
                 ls = QLabel(source)
+                ls.setTextFormat(Qt.PlainText)
                 ls.setStyleSheet(f"color: {t['text_muted']}; font-size: 10.5px; font-weight: 600; background: transparent; border: none;")
                 lo = QLabel("Oku ↗")
                 lo.setStyleSheet(f"color: {t['accent_cyan']}; font-size: 10.5px; font-weight: 700; background: transparent; border: none;")

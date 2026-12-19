@@ -76,7 +76,7 @@ class TestStockLedgerRowAndNav(unittest.TestCase):
         )
         self.assertEqual(row.lbl_val.text(), "27.000,00 TL")
         self.assertEqual(row.lbl_daily.text(), "-%1,50")
-        self.assertIn("#EF4444", row.lbl_daily.styleSheet())
+        self.assertIn("#F87171", row.lbl_daily.styleSheet())
         self.assertIn("#EF4444", row.lbl_pl.styleSheet())
         self.assertTrue(row._hovered)
         self.assertTrue(row._analyzing)

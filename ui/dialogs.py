@@ -401,6 +401,7 @@ class AIReportDialog(FramelessDialogBase):
             fl = QVBoxLayout(fb)
             fl.setContentsMargins(18, 16, 18, 16)
             lbl_fb = QLabel(self.raw_report)
+            lbl_fb.setTextFormat(Qt.PlainText)
             lbl_fb.setWordWrap(True)
             lbl_fb.setTextInteractionFlags(Qt.TextSelectableByMouse)
             lbl_fb.setStyleSheet(
@@ -547,6 +548,7 @@ class AIReportDialog(FramelessDialogBase):
 
         t = get_theme()
         lbl_reason = QLabel(reason or "—")
+        lbl_reason.setTextFormat(Qt.PlainText)
         lbl_reason.setWordWrap(True)
         lbl_reason.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lbl_reason.setStyleSheet(
@@ -582,6 +584,7 @@ class AIReportDialog(FramelessDialogBase):
 
         t = get_theme()
         lbl_b = QLabel(body)
+        lbl_b.setTextFormat(Qt.PlainText)
         lbl_b.setWordWrap(True)
         lbl_b.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lbl_b.setStyleSheet(

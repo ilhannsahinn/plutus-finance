@@ -42,7 +42,7 @@ class TestThemeTokens(unittest.TestCase):
 
     def test_centralized_qss_builders_exist_and_respect_modes(self):
         for mode, expected_bg, expected_surface, expected_pos, expected_neg in (
-            ("dark", "#0B0E14", "#121721", "#10B981", "#EF4444"),
+            ("dark", "#0B0E14", "#121721", "#10B981", "#F87171"),
             ("light", "#F1F5F9", "#FFFFFF", "#059669", "#DC2626"),
         ):
             focus_rule = theme.build_focus_ring_rule(mode)

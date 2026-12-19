@@ -427,12 +427,14 @@ class PerformanceTab(QWidget):
             ret_pct = float(((total_pl / total_cost) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
             sign = "+" if ret_pct >= 0 else "-"
             if ret_pct >= 0:
+                pill_fg = t["accent_emerald"]
                 bg_pill = "rgba(5, 150, 105, 0.14)" if light else "rgba(16, 185, 129, 0.16)"
             else:
+                pill_fg = t["accent_crimson"] if light else "#F87171"
                 bg_pill = "rgba(220, 38, 38, 0.14)" if light else "rgba(239, 68, 68, 0.16)"
             self.lbl_total_pl_pct.setText(f"{sign}%{_fmt_tr_num(abs(ret_pct), 2)}")
             self.lbl_total_pl_pct.setStyleSheet(
-                f"color: {pl_clr}; background: {bg_pill}; border-radius: 999px; padding: 2px 9px; "
+                f"color: {pill_fg}; background: {bg_pill}; border-radius: 999px; padding: 2px 9px; "
                 f"font-size: 11px; font-weight: 800; font-family: {MONO_FONT}; border: none;"
             )
             self.lbl_total_pl_pct.setVisible(True)

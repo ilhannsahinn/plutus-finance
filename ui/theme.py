@@ -320,7 +320,7 @@ def build_pill_qss(semantic: str = "neutral", mode: str = None, rounded: bool = 
         bg = "rgba(5, 150, 105, 0.12)" if light else "rgba(16, 185, 129, 0.12)"
         bd = "none"
     elif sem == "negative":
-        fg = t["accent_crimson"]
+        fg = t["accent_crimson"] if light else "#F87171"
         bg = "rgba(220, 38, 38, 0.12)" if light else "rgba(239, 68, 68, 0.12)"
         bd = "none"
     elif sem == "violet":

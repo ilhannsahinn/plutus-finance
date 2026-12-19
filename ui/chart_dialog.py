@@ -9,6 +9,7 @@ Fixes:
 - Currency-aware labels ('USD/ons' for GC=F/SI=F vs 'TL' for TRY pairs/BIST)
 - Offline-resilient Plotly HTML ('inline') + QUrl.fromLocalFile browser open
 """
+import html
 import os
 import re
 import uuid
@@ -279,7 +280,7 @@ class ChartDialog(FramelessDialogBase):
                      display:flex; flex-direction:column; align-items:center; justify-content:center;
                      height:92vh; margin:0;">
             <div style="font-size:15px; font-weight:600; color:{t['accent_cyan']}; letter-spacing:1px;">
-                {self.clean_ticker} Piyasa & Teknik İndikatör Verileri Hazırlanıyor...
+                {html.escape(self.clean_ticker)} Piyasa & Teknik İndikatör Verileri Hazırlanıyor...
             </div>
             <div style="font-size:12px; color:{t['text_muted']}; margin-top:8px;">
                 OHLCV • SMA 20 • SMA 50 • RSI (14) • Portföy Maliyet Analizi
