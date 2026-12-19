@@ -27,22 +27,13 @@ from ui.config import APP_DATA_DIR
 from ui.portfolio_widgets import PlutusCrestWidget, VectorIconBadge, VectorIconButton
 from ui.theme import (
     ACCENT_CYAN,
-    BG_CANVAS,
-    BG_ELEVATED,
-    BG_SURFACE,
-    DANGER_BTN_QSS,
-    DIALOG_FRAME_QSS,
-    GHOST_BTN_QSS,
-    INPUT_QSS,
-    MENU_QSS,
     MONO_FONT,
-    PRIMARY_BTN_QSS,
-    TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    build_danger_btn_qss,
     build_dialog_frame_qss,
     build_ghost_btn_qss,
     build_input_qss,
     build_menu_qss,
+    build_primary_btn_qss,
     get_theme,
     is_light_mode,
 )
@@ -150,7 +141,14 @@ class PlutusMessageDialog(FramelessDialogBase):
         super().__init__(parent=parent, width=452, height=196, fixed=False)
         self.setMinimumWidth(430)
         t = get_theme()
-        icon_name, accent, bg_c, bd_c = self._LEVEL_SPEC.get(level, self._LEVEL_SPEC["info"])
+        light = is_light_mode()
+        level_colors = {
+            "info": ("info", t["accent_cyan"], "rgba(2, 132, 199, 0.12)" if light else "rgba(56, 189, 248, 0.14)", "rgba(2, 132, 199, 0.34)" if light else "rgba(56, 189, 248, 0.34)"),
+            "success": ("check", t["accent_emerald"], "rgba(5, 150, 105, 0.12)" if light else "rgba(16, 185, 129, 0.14)", "rgba(5, 150, 105, 0.34)" if light else "rgba(16, 185, 129, 0.34)"),
+            "warning": ("warning", t["accent_gold"], "rgba(217, 119, 6, 0.12)" if light else "rgba(251, 191, 36, 0.14)", "rgba(217, 119, 6, 0.34)" if light else "rgba(251, 191, 36, 0.34)"),
+            "error": ("warning", t["accent_crimson"], "rgba(220, 38, 38, 0.12)" if light else "rgba(239, 68, 68, 0.14)", "rgba(220, 38, 38, 0.34)" if light else "rgba(239, 68, 68, 0.34)"),
+        }
+        icon_name, accent, bg_c, bd_c = level_colors.get(level, level_colors["info"])
         self.shell.setStyleSheet(
             f"QFrame#DialogShell {{ "
             f"background-color: {t['bg_surface']}; "
@@ -201,10 +199,10 @@ class PlutusMessageDialog(FramelessDialogBase):
 
         btn_ok = QPushButton("Tamam")
         btn_ok.setCursor(Qt.PointingHandCursor)
-        btn_ok.setFocusPolicy(Qt.NoFocus)
+        btn_ok.setFocusPolicy(Qt.TabFocus)
         btn_ok.setFixedHeight(34)
         btn_ok.setMinimumWidth(104)
-        btn_ok.setStyleSheet(PRIMARY_BTN_QSS)
+        btn_ok.setStyleSheet(build_primary_btn_qss())
         btn_ok.clicked.connect(self.accept)
         f_lay.addWidget(btn_ok)
         self.body_layout.addWidget(footer)
@@ -232,9 +230,14 @@ class PlutusConfirmDialog(FramelessDialogBase):
         super().__init__(parent=parent, width=452, height=198, fixed=False)
         self.setMinimumWidth(430)
         t = get_theme()
-        accent = "#EF4444" if danger else t["accent_cyan"]
-        bg_c = "rgba(239, 68, 68, 0.14)" if danger else "rgba(56, 189, 248, 0.14)"
-        bd_c = "rgba(239, 68, 68, 0.34)" if danger else "rgba(56, 189, 248, 0.34)"
+        light = is_light_mode()
+        accent = t["accent_crimson"] if danger else t["accent_cyan"]
+        if danger:
+            bg_c = "rgba(220, 38, 38, 0.12)" if light else "rgba(239, 68, 68, 0.14)"
+            bd_c = "rgba(220, 38, 38, 0.34)" if light else "rgba(239, 68, 68, 0.34)"
+        else:
+            bg_c = "rgba(2, 132, 199, 0.12)" if light else "rgba(56, 189, 248, 0.14)"
+            bd_c = "rgba(2, 132, 199, 0.34)" if light else "rgba(56, 189, 248, 0.34)"
         icon_name = "trash" if danger else "info"
 
         self.shell.setStyleSheet(
@@ -298,16 +301,16 @@ class PlutusConfirmDialog(FramelessDialogBase):
 
         btn_no = QPushButton(cancel_text)
         btn_no.setCursor(Qt.PointingHandCursor)
-        btn_no.setFocusPolicy(Qt.NoFocus)
+        btn_no.setFocusPolicy(Qt.TabFocus)
         btn_no.setFixedHeight(34)
         btn_no.setStyleSheet(build_ghost_btn_qss())
         btn_no.clicked.connect(self.reject)
 
         btn_yes = QPushButton(confirm_text)
         btn_yes.setCursor(Qt.PointingHandCursor)
-        btn_yes.setFocusPolicy(Qt.NoFocus)
+        btn_yes.setFocusPolicy(Qt.TabFocus)
         btn_yes.setFixedHeight(34)
-        btn_yes.setStyleSheet(DANGER_BTN_QSS if danger else PRIMARY_BTN_QSS)
+        btn_yes.setStyleSheet(build_danger_btn_qss() if danger else build_primary_btn_qss())
         btn_yes.clicked.connect(self.accept)
 
         f_lay.addWidget(btn_no)
@@ -433,16 +436,16 @@ class PlutusInputDialog(FramelessDialogBase):
 
         btn_cancel = QPushButton("İptal")
         btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setFocusPolicy(Qt.NoFocus)
+        btn_cancel.setFocusPolicy(Qt.TabFocus)
         btn_cancel.setFixedHeight(34)
         btn_cancel.setStyleSheet(build_ghost_btn_qss())
         btn_cancel.clicked.connect(self.reject)
 
         btn_ok = QPushButton("Kaydet")
         btn_ok.setCursor(Qt.PointingHandCursor)
-        btn_ok.setFocusPolicy(Qt.NoFocus)
+        btn_ok.setFocusPolicy(Qt.TabFocus)
         btn_ok.setFixedHeight(34)
-        btn_ok.setStyleSheet(PRIMARY_BTN_QSS)
+        btn_ok.setStyleSheet(build_primary_btn_qss())
         btn_ok.clicked.connect(self.accept)
 
         f_lay.addWidget(btn_cancel)
@@ -477,17 +480,18 @@ class PlutusMenu(QMenu):
 
 
 class StyledCard(QFrame):
-    """Elevated obsidian container card with subtle hairline border."""
+    """Elevated theme-aware container card with subtle hairline border."""
 
     def __init__(self, title: str, widget: QWidget, parent=None):
         super().__init__(parent)
+        t = get_theme()
         self.setObjectName("Card")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(8)
         lbl = QLabel(title.upper())
         lbl.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent; border: none;"
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent; border: none;"
         )
         layout.addWidget(lbl)
         layout.addWidget(widget)
@@ -498,11 +502,12 @@ class SummaryCard(QFrame):
 
     def __init__(self, title_text: str, value_label: QLabel, border_color: str, parent=None):
         super().__init__(parent)
+        t = get_theme()
         self.setStyleSheet(
             f"""
             QFrame {{
-                background: {BG_SURFACE};
-                border: 1px solid rgba(255, 255, 255, 0.08);
+                background: {t['bg_surface']};
+                border: 1px solid {t['border_hairline']};
                 border-top: 3px solid {border_color};
                 border-radius: 10px;
             }}
@@ -514,10 +519,10 @@ class SummaryCard(QFrame):
 
         title = QLabel(title_text)
         title.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent; border: none;"
+            f"color: {t['text_secondary']}; font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent; border: none;"
         )
         value_label.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 16px; font-weight: 800; font-family: {MONO_FONT}; "
+            f"color: {t['text_primary']}; font-size: 16px; font-weight: 800; font-family: {MONO_FONT}; "
             "background: transparent; border: none; margin-top: 2px;"
         )
         value_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)

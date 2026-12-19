@@ -375,6 +375,56 @@ def build_ghost_btn_qss(mode: str = None) -> str:
     """
 
 
+def build_danger_btn_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    light = str(t.get("mode", "dark")) == "light"
+    hover_bg = "#B91C1C" if light else "#DC2626"
+    return f"""
+    QPushButton {{
+        background-color: {t['accent_crimson']};
+        color: #FFFFFF;
+        border: 1px solid {hover_bg};
+        border-radius: 8px;
+        padding: 0 16px;
+        font-size: 12px;
+        font-weight: 800;
+        font-family: {SANS_FONT};
+    }}
+    QPushButton:hover {{ background-color: {hover_bg}; }}
+    QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}
+    QPushButton:disabled {{
+        background-color: {t['bg_elevated']};
+        color: {t['text_muted']};
+        border-color: {t['border_hairline']};
+    }}
+    """
+
+
+def build_emerald_btn_qss(mode: str = None) -> str:
+    t = get_theme(mode)
+    light = str(t.get("mode", "dark")) == "light"
+    hover_bg = "#047857" if light else "#34D399"
+    fg_clr = "#FFFFFF" if light else "#0B0E14"
+    return f"""
+    QPushButton {{
+        background-color: {t['accent_emerald']};
+        color: {fg_clr};
+        border: none;
+        border-radius: 8px;
+        padding: 0 18px;
+        font-size: 12px;
+        font-weight: 800;
+        font-family: {SANS_FONT};
+    }}
+    QPushButton:hover {{ background-color: {hover_bg}; }}
+    QPushButton:focus {{ border: 1.5px solid {t['accent_cyan']}; outline: none; }}
+    QPushButton:disabled {{
+        background-color: {t['bg_elevated']};
+        color: {t['text_muted']};
+    }}
+    """
+
+
 def build_menu_qss(mode: str = None) -> str:
     t = get_theme(mode)
     return f"""
